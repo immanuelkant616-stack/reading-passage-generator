@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>독서 지문 제작기</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar">
+  <img class="logo" src="icon.png" alt="">
+  <div class="title">
+    <h1>독서 지문 제작기</h1>
+    <p>평가원 독서(인문) · 구조 설계 ⇄ 구조 검토 → 지문 집필 ⇄ 검토 → 문항 제작 → 블라인드 풀이 → 문항 검토 → 최종 검토</p>
+  </div>
+  <div class="grow"></div>
+  <label class="jobpick" title="지난 작업을 골라 다시 볼 수 있습니다">
+    <span class="jobpick-k">작업</span>
+    <select id="jobSel"></select>
+  </label>
+  <button id="btnNew" class="btn btn-navy">＋ 새 지문</button>
+  <button id="btnExport" class="btn btn-export" title="지문·문항을 OMEGA 독서 문제지 양식의 한글 파일로 만듭니다" disabled>⇩ 파일 추출</button>
+  <button id="btnFolder" class="btn btn-line">결과 폴더 열기</button>
+</header>
+
+<nav class="stepper">
+  <ol id="steps"></ol>
+  <div class="grow"></div>
+  <div class="live" id="live"><i class="dot"></i><span id="liveText">대기 중</span><em id="liveTime"></em></div>
+</nav>
+
+<main class="body">
+  <section class="left">
+    <div class="card input-card">
+      <div class="card-head">
+        <b class="num">1</b><h2>이곳에 소재 입력</h2><div class="grow"></div>
+        <button class="btn btn-sm btn-line" data-paste="topic">붙여넣기</button>
+        <button class="btn btn-sm btn-ghost" data-clear="topic">지우기</button>
+      </div>
+      <textarea id="topic" spellcheck="false" placeholder="예) 직관주의에 대한 반발로서 힐베르트의 형식주의&#10;쟁점·대립 축·꼭 들어갈 개념을 자유롭게 적어 주세요."></textarea>
+      <p class="hint">첫 줄이 작업 폴더 이름이 됩니다.</p>
+    </div>
+    <div class="card input-card req-card">
+      <div class="card-head">
+        <b class="num">2</b><h2>필수 요구 사항</h2><span class="req-badge" id="reqBadge" title="작업에 저장된 요구 사항과 다릅니다. [이어서 하기]를 누르면 반영됩니다." hidden>바뀜</span><div class="grow"></div>
+        <button class="btn btn-sm btn-line" data-paste="req">붙여넣기</button>
+        <button class="btn btn-sm btn-ghost" data-clear="req">지우기</button>
+      </div>
+      <textarea id="req" spellcheck="false" placeholder="예) 3번 &lt;보기&gt; 문항은 샘플처럼 기자의 질문에 A가 답하는 인터뷰 방식으로 만들어 줘.&#10;예) 2문단에 두 학자의 견해 차이를 보여 주는 사례를 추가해 줘."></textarea>
+      <p class="hint" title="진행 중에 [■ 정지] → 여기 고치기 → [이어서 하기]를 누르면, 검토자가 최근 판을 이 요구 사항으로 다시 검토해 수정 지시를 내리고 다시 제작합니다.">최우선 적용 · 진행 중엔 [정지] → 고치기 → [이어서 하기]</p>
+    </div>
+    <div class="card input-card grow-card">
+      <div class="card-head">
+        <b class="num">3</b><h2>이곳에 샘플 입력</h2><div class="grow"></div>
+        <button class="btn btn-sm btn-guide" id="btnGichul" title="평가원 기출(인문·사회·과학)에서 지문과 문항을 클릭으로 골라 샘플을 만듭니다">기출에서 고르기</button>
+        <button class="btn btn-sm btn-line" data-paste="sample">붙여넣기</button>
+        <button class="btn btn-sm btn-ghost" data-clear="sample">지우기</button>
+      </div>
+      <textarea id="sample" spellcheck="false" placeholder="[기출에서 고르기]로 평가원 지문·문항을 고르거나, 참고할 지문을 직접 붙여 넣으세요. 문항까지 함께 넣어도 됩니다.&#10;지문의 문단 수·문단별 기능·전개 방향을 따르고(문장은 새로 씀), 문항은 문항 제작 단계부터 참고합니다."></textarea>
+      <p class="hint">문항까지 넣어도 됩니다 — 구조 설계·지문 집필에는 지문만 쓰고, 문항은 문항 제작부터 참고합니다. 비워 두면 일반 기출 수준으로 씁니다.</p>
+    </div>
+    <div class="card options">
+      <label class="field wide"><span>지문 유형</span>
+        <select id="optType">
+          <option value="0">자동 (소재에 적힌 대로)</option>
+          <option value="1">주제 통합형 (가)·(나) — 6문항</option>
+          <option value="2">단일 다관점 비교형 — 3~4문항</option>
+        </select></label>
+      <label class="field"><span>모델</span>
+        <select id="optModel">
+          <option value="">기본 모델</option>
+          <option value="opus">opus</option>
+          <option value="sonnet">sonnet</option>
+          <option value="haiku">haiku (시험용)</option>
+        </select></label>
+      <label class="field"><span>노력</span>
+        <select id="optEffort" title="에이전트가 얼마나 깊이 생각할지입니다. 낮을수록 빠르고 사용량이 적고, 높을수록 꼼꼼하지만 사용량이 많습니다.">
+          <option value="">기본</option>
+          <option value="low">낮음 (low)</option>
+          <option value="medium">보통 (medium)</option>
+          <option value="high">높음 (high)</option>
+          <option value="xhigh">매우 높음 (xhigh)</option>
+          <option value="max">최대 (max)</option>
+        </select></label>
+      <label class="field narrow"><span>단계별 최대 회차</span>
+        <input id="optMax" type="number" min="0" max="99" value="5" title="0이면 승인될 때까지 계속"></label>
+    </div>
+    <div class="actions">
+      <button id="btnStart" class="btn btn-big btn-start"><span class="ico">▶</span>시작</button>
+      <button id="btnCont" class="btn btn-big btn-cont"><span class="ico">▶▶</span>이어서 하기</button>
+      <button id="btnStop" class="btn btn-big btn-stop"><span class="ico">■</span><span id="stopLabel">정지</span></button>
+    </div>
+    <p class="hint foot">정지: 지금 단계가 끝나면 멈춥니다. 한 번 더 누르면 즉시 멈춥니다. 창을 닫아도 작업은 계속되며, 다시 열면 이어서 볼 수 있습니다.</p>
+  </section>
+
+  <section class="viewer">
+    <div class="tabs" role="tablist">
+      <button class="tab on" data-tab="view" id="tabView">지문·문항</button>
+      <button class="tab" data-tab="sd" id="tabSd">구조 설계</button>
+      <button class="tab" data-tab="pw" id="tabPw">지문 제작</button>
+      <button class="tab" data-tab="pr" id="tabPr">지문 검토</button>
+      <button class="tab" data-tab="iw" id="tabIw">문항 제작</button>
+      <button class="tab" data-tab="ir" id="tabIr">문항 검토</button>
+      <button class="tab" data-tab="fr" id="tabFr">최종 검토</button>
+      <button class="tab" data-tab="log" id="tabLog">진행 기록</button>
+      <div class="grow"></div>
+      <label class="ver" data-for="sd" hidden><span>구조</span><select id="svSel"></select></label>
+      <label class="ver" data-for="pw pr" hidden><span>지문</span><select id="pvSel"></select></label>
+      <label class="ver" data-for="iw ir" hidden><span>문항</span><select id="ivSel"></select></label>
+    </div>
+    <div class="panes">
+      <div class="pane desk on" id="paneView">
+        <div class="view-bar">
+          <span class="vb-note" id="vbNote"></span>
+          <button class="btn btn-sm btn-line" id="btnFinalReview" hidden title="최종본에 최종 검토만 다시 합니다(구조·지문·문항 기준 + 오타·비문)">최종 검토 요청</button>
+          <button class="btn btn-sm btn-navy" id="btnEdit" disabled title="지문·문항을 직접 고칩니다">✎ 직접 수정</button>
+        </div>
+        <article class="paper" id="paper"></article>
+      </div>
+      <div class="pane doc" id="paneSd">
+        <div class="pane-bar">
+          <div class="seg" id="sdSeg" role="tablist">
+            <button class="on" data-seg="d">구조 설계안</button>
+            <button data-seg="r">지문 제작자의 검토 <span class="seg-v" id="sdVerdict"></span></button>
+            <button data-seg="a">샘플 구조 분석</button>
+          </div>
+          <div class="grow"></div>
+          <button class="btn btn-sm btn-line" data-guide="sr" title="지문 제작자가 샘플 구조를 분석하고, 구조를 수용·거부하는 기준">구조 검토 지침</button>
+          <button class="btn btn-sm btn-guide" data-guide="sd" title="구조설계자.md — 자료 탐색과 구조 설계 방법">✎ 구조 설계 지침 수정</button></div>
+        <div class="doc-body" id="bodySd"></div>
+      </div>
+      <div class="pane doc" id="panePw">
+        <div class="pane-bar"><span class="pb-k">지침</span><span class="pb-file" data-meta="pw">집필자.md</span><div class="grow"></div>
+          <button class="btn btn-sm btn-line" data-guide="sr" title="지문 제작자가 집필 전에 샘플 구조를 분석하고, 구조 설계를 수용·거부하는 기준">구조 검토 지침</button>
+          <button class="btn btn-sm btn-guide" data-guide="pw">✎ 지문 제작 지침 수정</button></div>
+        <div class="doc-body" id="bodyPw"></div>
+      </div>
+      <div class="pane doc" id="panePr">
+        <div class="pane-bar"><span class="pb-k">지침</span><span class="pb-file" data-meta="pr">검토자.md</span><div class="grow"></div>
+          <button class="btn btn-sm btn-guide" data-guide="pr">✎ 지문 검토 지침 수정</button></div>
+        <div class="doc-body" id="bodyPr"></div>
+      </div>
+      <div class="pane doc" id="paneIw">
+        <div class="pane-bar"><span class="pb-k">지침</span><span class="pb-file" data-meta="iw">문항제작자.md</span><div class="grow"></div>
+          <button class="btn btn-sm btn-guide" data-guide="iw">✎ 문항 제작 지침 수정</button></div>
+        <div class="doc-body" id="bodyIw"></div>
+      </div>
+      <div class="pane doc" id="paneIr">
+        <div class="pane-bar"><span class="pb-k">지침</span><span class="pb-file" data-meta="ir">문항검토자.md</span><div class="grow"></div>
+          <button class="btn btn-sm btn-line" data-guide="solve" title="문항검토 전에 정답·해설 없이 푸는 풀이자의 지침">블라인드 풀이 지침</button>
+          <button class="btn btn-sm btn-guide" data-guide="ir">✎ 문항 검토 지침 수정</button></div>
+        <div class="doc-body" id="bodyIr"></div>
+      </div>
+      <div class="pane doc" id="paneFr">
+        <div class="pane-bar"><span class="pb-k">지침</span><span class="pb-file" data-meta="fr">최종검토자.md</span><div class="grow"></div>
+          <button class="btn btn-sm btn-guide" data-guide="fr">✎ 최종 검토 지침 수정</button></div>
+        <div class="doc-body" id="bodyFr"></div>
+      </div>
+      <div class="pane log" id="paneLog"><pre id="logText"></pre></div>
+    </div>
+  </section>
+</main>
+
+<div class="banner" id="banner" hidden>프로그램과 연결이 끊겼습니다. 이 창을 닫고 바탕화면의 ‘독서 지문 제작기’를 다시 여세요. (작업은 따로 계속 돌고 있습니다)</div>
+<div class="toast" id="toast" hidden></div>
+<div class="modal-back" id="guideModal" hidden>
+  <div class="gmodal" role="dialog" aria-modal="true">
+    <div class="gm-head">
+      <div><h3 id="gmTitle">지침</h3><p id="gmSub"></p></div>
+      <div class="grow"></div>
+      <span class="gm-dirty" id="gmDirty" hidden>저장 안 됨</span>
+    </div>
+    <textarea id="gmText" spellcheck="false"></textarea>
+    <div class="gm-foot">
+      <p class="hint">저장하면 다음 단계부터 적용됩니다(지금 진행 중인 단계에는 적용되지 않음). 고치기 전 내용은 ‘지침백업’ 폴더에 자동으로 보관됩니다.<br>‘### 1.’ 같은 출력 형식 제목과 ‘Status’·‘정답 분포’ 줄은 프로그램이 읽으므로 이름과 번호는 바꾸지 마세요.</p>
+      <div class="grow"></div>
+      <button class="btn btn-ghost" id="gmReset">기본값으로 되돌리기</button>
+      <button class="btn btn-line" id="gmClose">닫기</button>
+      <button class="btn btn-navy" id="gmSave">저장 (Ctrl+S)</button>
+    </div>
+  </div>
+</div>
+<div class="modal-back" id="edModal" hidden>
+  <div class="gmodal edmodal" role="dialog" aria-modal="true">
+    <div class="gm-head">
+      <div><h3 id="edTitle">직접 수정</h3><p id="edSub"></p></div>
+      <div class="grow"></div>
+      <span class="gm-dirty" id="edDirty" hidden>저장 안 됨</span>
+    </div>
+    <div class="ed-body">
+      <div class="ed-col" id="edColP"><div class="ed-k">지문 <small>문단은 빈 줄로 나눕니다 · 표지 ⓐ&lt;…&gt; ㉠&lt;…&gt; [A]…[/A] 모양 유지</small></div><textarea id="edPassage" spellcheck="false"></textarea></div>
+      <div class="ed-col" id="edColI"><div class="ed-k">문항 <small>‘1. … ?’ 문항 머리, ①~⑤ 선지, &lt;보기&gt; 줄 모양 유지</small></div><textarea id="edItems" spellcheck="false"></textarea>
+        <label class="ed-ans"><span>정답</span><input id="edAnswers" spellcheck="false" placeholder="예) 1번 ③ / 2번 ⑤ / 3번 ②"></label></div>
+    </div>
+    <div class="gm-foot">
+      <p class="hint" id="edHint"></p>
+      <div class="grow"></div>
+      <button class="btn btn-line" id="edCancel">취소</button>
+      <button class="btn btn-line" id="edSaveOnly">저장만</button>
+      <button class="btn btn-navy" id="edSave">저장하고 검토 이어 가기</button>
+    </div>
+  </div>
+</div>
+<div class="modal-back" id="gcModal" hidden>
+  <div class="gcmodal" role="dialog" aria-modal="true">
+    <div class="gm-head">
+      <div><h3>기출에서 샘플 고르기</h3><p id="gcSub">불러오는 중…</p></div>
+      <div class="grow"></div>
+      <p class="gc-tip">지문·문항 카드를 <b>클릭</b>하면 담기고, 한 번 더 누르면 빠집니다. 먼저 담은 지문이 <b>기본 틀</b>이 됩니다.</p>
+    </div>
+    <div class="gc-body">
+      <aside class="gc-side">
+        <div class="gc-areas" id="gcAreas">
+          <button data-area="" class="on">전체</button>
+          <button data-area="인문" title="철학·예술">인문</button>
+          <button data-area="사회" title="법·경제">사회</button>
+          <button data-area="과학" title="기술·과학">과학</button>
+        </div>
+        <input id="gcSearch" class="gc-search" placeholder="검색: 2027 수능, 명예훼손, 칸트 …" spellcheck="false">
+        <div class="gc-list" id="gcList"></div>
+        <div class="gc-src">
+          <input id="gcSrc" spellcheck="false" title="기출 파일을 모아 둔 폴더(인문·사회·과학 하위 폴더)">
+          <button class="btn btn-sm btn-line" id="gcReload" title="폴더를 다시 읽습니다(파일을 더 넣었거나 폴더를 바꿨을 때)">다시 읽기</button>
+        </div>
+      </aside>
+      <section class="gc-view" id="gcView"></section>
+    </div>
+    <div class="gm-foot">
+      <div class="gc-basket" id="gcBasket"></div>
+      <div class="grow"></div>
+      <button class="btn btn-ghost" id="gcClear">모두 빼기</button>
+      <button class="btn btn-line" id="gcClose">닫기</button>
+      <button class="btn btn-navy" id="gcApply">샘플 칸에 넣기</button>
+    </div>
+  </div>
+</div>
+<div class="modal-back" id="exModal" hidden>
+  <div class="modal exmodal" role="dialog" aria-modal="true">
+    <h3>한글 파일 추출</h3>
+    <p class="ex-src" id="exSrc"></p>
+    <div class="ex-form">
+      <label class="field"><span>양식</span><input value="OMEGA 독서 문제지 (프로그램 내장 · TR)" disabled></label>
+      <label class="field"><span>표지 문구</span><input id="exCover" spellcheck="false"></label>
+      <div class="ex-row">
+        <label class="field"><span>첫 문항 번호</span><input id="exStart" type="number" min="1" max="99" value="1"></label>
+        <label class="field"><span>문항 사이 빈 줄</span><input id="exGap" type="number" min="0" max="12" value="2"></label>
+      </div>
+      <p class="hint">세트 머리 [n~m]과 문항 번호는 문항 수와 첫 번호에 맞춰 자동으로 매겨집니다. 지문에 [A] 구간이 있으면 줄 위치를 재서 대괄호를 맞추느라 한글이 서너 번 실행됩니다(10초 안팎). 결과는 작업 폴더의 ‘파일추출’ 폴더에 새 파일로 저장됩니다(이전 파일은 덮어쓰지 않음).</p>
+    </div>
+    <div class="ex-status" id="exStatus" hidden></div>
+    <div class="modal-btns">
+      <button class="btn btn-line" id="exHwp" hidden>한글 파일 열기</button>
+      <button class="btn btn-line" id="exPdf" hidden>PDF 보기</button>
+      <button class="btn btn-ghost" id="exFolder" hidden>폴더 열기</button>
+      <div class="grow"></div>
+      <button class="btn btn-line" id="exClose">닫기</button>
+      <button class="btn btn-navy" id="exGo">추출</button>
+    </div>
+  </div>
+</div>
+<div class="modal-back" id="modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true">
+    <h3 id="modalTitle"></h3>
+    <p id="modalMsg"></p>
+    <div class="modal-btns" id="modalBtns"></div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
