@@ -23,12 +23,27 @@ const S = {
   job: null, newMode: false, tab: 'view', sv: 0, pv: 0, iv: 0, sdSeg: 'd',
   last: null, runJob: null, wasRunning: false,
   cache: {}, inputsFor: null, jobsKey: '', fails: 0, polling: false,
+  importSet: null, edFocus: 'edPassage',
 };
+// 넣은 검토용 세트는 이 컴퓨터(브라우저 저장소)에 보관 — 창을 새로 고치거나 다시 열어도 시작 전까지 남는다
+function setImport(v) {
+  S.importSet = v || null;
+  try { if (S.importSet) localStorage.setItem('dokseo.importSet', JSON.stringify(S.importSet)); else localStorage.removeItem('dokseo.importSet'); } catch (e) { }
+}
+try { const v = JSON.parse(localStorage.getItem('dokseo.importSet') || 'null'); if (v && v.passage) S.importSet = v; } catch (e) { }
+// 검토 모드: 넣은 세트를 지문과문항 모양으로
+function joinSet(o, head) {
+  let t = `${head}\n\n[지문]\n\n${String(o.passage || '').trim()}`;
+  if (String(o.items || '').trim()) t += `\n\n[문항]\n\n${String(o.items).trim()}`;
+  if (String(o.answers || '').trim()) t += `\n\n[정답] ${String(o.answers).trim()}`;
+  return t;
+}
 
 // ── 글 모양 ────────────────────────────────────────────────
 function inline(s) {
   let h = esc(s);
-  h = h.replace(/([ⓐ-ⓩ㉠-㉯])&lt;(.+?)&gt;/g, '$1<u>$2</u>');
+  h = h.replace(/([ⓐ-ⓩ㉠-㉻Ⓐ-Ⓩ])&lt;(.+?)&gt;/g, '$1<u>$2</u>');
+  h = h.replace(/&lt;u&gt;(.+?)&lt;\/u&gt;/g, '<u>$1</u>');
   h = h.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
   h = h.replace(/`([^`]+)`/g, '<code>$1</code>');
   h = h.replace(/<code>(APPROVE|ACCEPT|PASS)<\/code>/g, '<span class="st-approve">$1</span>').replace(/<code>(REVISE|REJECT|FAIL)<\/code>/g, '<span class="st-revise">$1</span>');
@@ -110,7 +125,7 @@ function paper(src) {
 }
 
 function emptyPaper(title, body) { return `<div class="empty"><b class="ttl">${esc(title)}</b>${body}</div>`; }
-const NEW_HTML = emptyPaper('새 지문', '① 소재와 ③ 샘플(필요하면 ② 필수 요구 사항)을 넣고 <b>[▶ 시작]</b>을 누르세요.<br>지문이 나오면 여기에 시험지처럼 지문과 문항만 정리되어 보입니다.<br><br>지난 작업은 위쪽 ‘작업’ 목록에서 다시 열 수 있고,<br>결과 폴더에 작업마다 폴더 하나로 모두 저장되어 있습니다.');
+const NEW_HTML = emptyPaper('새 지문', '① 소재와 ③ 샘플(필요하면 ② 필수 요구 사항)을 넣고 <b>[▶ 시작]</b>을 누르세요.<br>지문이 나오면 여기에 시험지처럼 지문과 문항만 정리되어 보입니다.<br><br><b>남이 만든 세트를 검토하려면</b> 위쪽 <b>[✎ 검토할 지문·문항 넣기]</b>로 지문·문항을 넣고 [▶ 시작]을 누르세요.<br>처음부터 만들지 않고 지문 검토와 문항 검토를 동시에 한 뒤, 고칠 방법을 직접 고르게 멈춥니다.<br><br>지난 작업은 위쪽 ‘작업’ 목록에서 다시 열 수 있고,<br>결과 폴더에 작업마다 폴더 하나로 모두 저장되어 있습니다.');
 
 // 내용이 바뀐 칸만 다시 그린다(읽던 위치 유지)
 function setPane(el, key, html, ver) {
@@ -131,7 +146,32 @@ const STRUCT_PHASES = ['구조설계', '구조설계분석', '샘플분석', '�
 
 function frVerdict(t) { const m = /Status\W{0,8}(PASS|FLAG)/i.exec(t || ''); return m ? (m[1].toUpperCase() === 'PASS' ? '통과' : '확인 필요') : ''; }
 
+const RSTEPS = ['세트 입력', '지문 ‖ 문항 검토', '사용자 결정', 'AI 수정', '최종 확정', '최종 검토', '완료'];
+function renderStepsReview(js) {
+  const rm = js.rm || {}, run = js.running;
+  const allDone = js.final && js.frOk && !run;
+  let cur = 1;
+  if (allDone) cur = 99;
+  else if (run) cur = js.phase === '세트검토' ? 1 : /^AI/.test(js.phase) ? 3 : js.phase === '최종검토' ? 5 : 1;
+  else if (js.final) cur = 5;
+  else if (js.decide === 'reviewed') cur = 2;
+  else if (rm.aiReq && rm.reviewed) cur = 3;
+  const vv = v => v === 'APPROVE' ? '승인' : v === 'REVISE' ? '수정' : '';
+  const subs = ['v1',
+    rm.setV ? 'v' + (run && js.phase === '세트검토' ? js.cur : rm.setV) : '',
+    js.decide === 'reviewed' ? [vv(rm.pVerdict), rm.hasItems ? vv(rm.iVerdict) : ''].filter(Boolean).join('·') : '',
+    run && /^AI/.test(js.phase) ? '→ v' + js.cur : '',
+    js.final ? '확정' : '',
+    js.phase === '최종검토' && run ? 'v' + js.cur : (js.frOk && js.frs.length ? frVerdict(js.fr) : (js.final ? '대기' : '')), ''];
+  $('steps').innerHTML = RSTEPS.map((t, i) => {
+    const done = i < cur, now = i === cur;
+    const cls = done ? 'done' : now ? ('now ' + (run ? 'run' : 'paused')) : '';
+    return `<li class="${cls}"><span class="chip"><span class="d">${done ? '✓' : i + 1}</span>${t}${subs[i] ? `<small>${esc(subs[i])}</small>` : ''}</span></li>`;
+  }).join('');
+}
+
 function renderSteps(js) {
+  if (js && js.reviewMode) { renderStepsReview(js); return; }
   let cur = -1;
   const allDone = js && js.final && js.frOk && !js.running;
   if (js && !allDone) {
@@ -160,7 +200,7 @@ function renderSteps(js) {
 
 function renderLive(js) {
   const live = $('live');
-  let kind = 'idle', text = '새 지문 — 소재와 샘플을 넣고 [시작]을 누르세요.', time = '';
+  let kind = 'idle', text = S.importSet ? '검토 모드 준비 — 넣은 지문·문항으로 [▶ 시작]하면 지문 검토와 문항 검토를 동시에 합니다 (소재·샘플은 선택).' : '새 지문 — 소재와 샘플을 넣고 [시작]을 누르세요.', time = '';
   if (js) {
     kind = js.statusKind; text = js.statusText; time = js.elapsed ? '경과 ' + js.elapsed : '';
     if (kind === 'done') text = '완료 — ' + text.replace(/^멈춤 — /, '');
@@ -194,6 +234,31 @@ function fillVer(sel, vers, want) {
   sel.disabled = !vers.length;
 }
 
+function verLabels(rm) {
+  const a = document.querySelector('.ver[data-for="pw pr"] span'), b = document.querySelector('.ver[data-for="iw ir"] span');
+  if (a) a.textContent = rm ? '세트' : '지문'; if (b) b.textContent = rm ? '세트' : '문항';
+}
+
+// 검토 모드: 검토가 끝나면(또는 검토 전이면) 다음에 할 일을 고르는 막대
+function renderDecide(js) {
+  const bar = $('decideBar');
+  const d = js && js.reviewMode && !js.final && !js.running ? js.decide : '';
+  bar.hidden = !d || !!S.editing;
+  if (!d) return;
+  const rm = js.rm || {};
+  const vv = v => v === 'APPROVE' ? '승인' : v === 'REVISE' ? '수정 필요' : '판정 불명';
+  const t = d === 'reviewed' ? `세트 v${rm.setV} 검토 완료 — 지문 ${vv(rm.pVerdict)}${rm.hasItems ? ' · 문항 ' + vv(rm.iVerdict) : ''}` : `세트 v${rm.setV} — 아직 검토 전`;
+  const sub = d === 'reviewed' ? '피드백과 수정 제안본은 ‘지문 검토’·‘문항 검토’ 탭에 있습니다. 내가 고칠지, AI에게 맡길지, 이대로 확정할지 고르세요.' : '[검토 시작]을 누르면 지문 검토와 문항 검토(블라인드 풀이 포함)를 동시에 진행하고, 끝나면 다시 여기서 멈춥니다.';
+  if ($('dbTitle').textContent !== t) $('dbTitle').textContent = t;
+  if ($('dbSub').textContent !== sub) $('dbSub').textContent = sub;
+  const allOk = d === 'reviewed' && rm.pVerdict === 'APPROVE' && (!rm.hasItems || rm.iVerdict === 'APPROVE');
+  $('btnRvReview').textContent = d === 'reviewed' ? '다시 검토' : '검토 시작';
+  $('btnRvReview').className = 'btn btn-sm ' + (d === 'reviewed' ? 'btn-ghost' : 'btn-navy');
+  $('btnRvAi').hidden = d !== 'reviewed';
+  $('btnRvAi').className = 'btn btn-sm ' + (allOk ? 'btn-line' : 'btn-navy');
+  $('btnRvFinal').className = 'btn btn-sm ' + (allOk ? 'btn-navy' : 'btn-line');
+}
+
 function tabTitle(id, html) { const el = $(id); if (el.innerHTML !== html) el.innerHTML = html; }
 
 function render(js) {
@@ -204,7 +269,9 @@ function render(js) {
     tabTitle('tabView', '지문·문항'); tabTitle('tabSd', '구조 설계'); tabTitle('tabPw', '지문 제작'); tabTitle('tabPr', '지문 검토'); tabTitle('tabIw', '문항 제작'); tabTitle('tabIr', '문항 검토'); tabTitle('tabFr', '최종 검토');
     fillVer($('svSel'), [], 0); fillVer($('pvSel'), [], 0); fillVer($('ivSel'), [], 0);
     $('sdVerdict').textContent = '';
-    setPane($('paper'), 'new', NEW_HTML, 'new');
+    if (S.importSet) { const t = joinSet(S.importSet, '□ 검토할 세트 (시작 전) — [▶ 시작]을 누르면 지문 검토와 문항 검토를 동시에 합니다'); setPane($('paper'), 'imp|' + t, paper(t), 'new'); }
+    else setPane($('paper'), 'new', NEW_HTML, 'new');
+    $('tabSd').hidden = false; verLabels(false); renderDecide(null);
     renderEditBar(null);
     for (const id of ['bodySd', 'bodyPw', 'bodyPr', 'bodyIw', 'bodyIr', 'bodyFr']) setPane($(id), 'new', '<div class="wrap"><div class="placeholder">(새 지문을 시작하면 여기에 차례로 나타납니다.<br>위쪽 버튼으로 지침은 미리 고쳐 둘 수 있습니다)</div></div>', 'new');
     setPane($('logText'), 'new', '', 'new');
@@ -218,6 +285,16 @@ function render(js) {
   tabTitle('tabIw', '문항 제작' + (js.iv ? ' v' + js.iv : '') + (js.final && js.iv === last(js.ivs) ? ok : ''));
   tabTitle('tabIr', '문항 검토' + (js.iv ? ' v' + js.iv : ''));
   tabTitle('tabFr', '최종 검토' + (js.frs.length ? ' v' + last(js.frs) : '') + (js.frOk && js.frs.length ? ok : ''));
+  const rmode = !!js.reviewMode;
+  $('tabSd').hidden = rmode; if (rmode && S.tab === 'sd') selectTab('view');
+  verLabels(rmode);
+  if (rmode) {
+    const sv = n => n ? ' · 세트 v' + n : '';
+    tabTitle('tabView', js.final && js.frOk ? '✓ 최종 지문·문항' : js.final ? '최종 지문·문항' : '세트' + (js.rm && js.rm.setV ? ' v' + js.rm.setV : ''));
+    tabTitle('tabPw', 'AI 지문 수정' + sv(js.pv)); tabTitle('tabPr', '지문 검토' + sv(js.pv));
+    tabTitle('tabIw', 'AI 문항 수정' + sv(js.iv)); tabTitle('tabIr', '문항 검토' + sv(js.iv));
+  }
+  renderDecide(js);
   renderEditBar(js);
 
   const ver = js.job;
@@ -305,9 +382,9 @@ function selectTab(t) {
 
 function resetView() { S.sv = 0; S.pv = 0; S.iv = 0; S.cache = {}; selectTab('view'); }
 
-function enterNewMode() {
+function enterNewMode(clearImport) {
   S.newMode = true; S.job = null; S.inputsFor = null; S.runJob = null; S.wasRunning = false;
-  $('topic').value = ''; $('sample').value = ''; $('req').value = ''; S.reqSaved = ''; reqBadge(); $('optType').value = '0';
+  $('topic').value = ''; $('sample').value = ''; $('req').value = ''; S.reqSaved = ''; reqBadge(); $('optType').value = '0'; if (clearImport) setImport(null);
   resetView(); S.jobsKey = ''; render(null); poll();
   $('topic').focus();
 }
@@ -350,19 +427,35 @@ async function guard(fn) { try { await fn(); } catch (e) { toast(e.message || St
 
 // ── 버튼 ───────────────────────────────────────────────────
 $('btnStart').onclick = () => guard(async () => {
-  if (!$('topic').value.trim()) { toast('① 소재를 먼저 입력해 주세요.'); $('topic').focus(); return; }
-  if (!$('sample').value.trim()) {
+  const imp = S.importSet;
+  if (!imp && !$('topic').value.trim()) { toast('① 소재를 먼저 입력해 주세요. (남이 만든 세트를 검토하려면 [✎ 검토할 지문·문항 넣기])'); $('topic').focus(); return; }
+  if (!imp && !$('sample').value.trim()) {
     const ok = await ask('샘플 없이 시작할까요?', '③ 샘플이 비어 있습니다.\n샘플 없이 일반 기출 수준을 기준으로 시작할까요?', [{ t: '취소' }, { t: '샘플 없이 시작', v: true, cls: 'btn-navy' }]);
     if (!ok) { $('sample').focus(); return; }
   }
-  const r = await api.post('/api/start', payload());
+  if (imp) {
+    // 화면 파일만 새것이고 서버가 옛 코드로 떠 있으면 넣은 세트를 무시하고 처음부터 만든다 — 시작 전에 막는다
+    const h = await api.get('/api/hello').catch(() => ({}));
+    if (!h.review) {
+      await ask('화면 서버가 옛 버전입니다', '지금 떠 있는 화면 서버가 검토 모드가 생기기 전 버전이라, 이대로 시작하면 넣은 지문·문항을 무시하고 소재로 처음부터 만듭니다.\n\n프로그램 창을 닫고 바탕화면의 ‘독서 지문 제작기’로 다시 열면 서버가 새 버전으로 바뀝니다. 돌던 작업은 그대로 이어집니다.\n\n넣어 둔 지문·문항은 이 컴퓨터에 보관되어 있어, 다시 열고 [＋ 새 지문]을 누르면 그대로 남아 있습니다.', [{ t: '확인', cls: 'btn-navy' }]);
+      return;
+    }
+  }
+  const r = await api.post('/api/start', imp ? { ...payload(), set: imp } : payload());
+  if (imp && !r.review) toast('검토 모드로 시작되지 않았습니다 — 넣은 세트는 그대로 보관해 두었습니다.');
+  else setImport(null);
   S.newMode = false; S.job = r.job; S.inputsFor = r.job; S.runJob = r.job; S.wasRunning = true; S.jobsKey = ''; S.reqSaved = $('req').value; reqBadge();
-  resetView(); toast('시작했습니다. 결과 폴더: ' + r.job); poll();
+  resetView(); toast((r.review ? '검토 모드로 시작했습니다 — 지문 검토와 문항 검토를 동시에 진행합니다. ' : '시작했습니다. ') + '결과 폴더: ' + r.job); poll();
 });
 
 $('btnCont').onclick = () => guard(async () => {
   if (!S.job) { toast('이어서 할 작업이 없습니다. 먼저 [시작]을 눌러 주세요.'); return; }
   let r = await api.post('/api/continue', { ...payload(), job: S.job });
+  if (r.decide) {
+    const v = await ask('다음 단계 고르기', r.decide, [{ t: '취소' }, { t: '✎ 직접 수정', v: 'edit' }, { t: '✔ 이대로 확정', v: 'finalize' }, { t: 'AI에게 수정 맡기기', v: 'ai', cls: 'btn-navy' }]);
+    if (v === 'edit') await editBegin(); else if (v) await rvDecide(v);
+    return;
+  }
   let reopen = '';
   if (r.choose) {
     reopen = await ask('필수 요구 사항 적용 범위', r.choose, [{ t: '취소' }, { t: '문항만 수정', v: 'items', cls: 'btn-line' }, { t: '지문부터 다시', v: 'passage', cls: 'btn-navy' }]);
@@ -370,7 +463,7 @@ $('btnCont').onclick = () => guard(async () => {
     r = await api.post('/api/continue', { ...payload(), job: S.job, reopen });
   }
   if (r.confirm) {
-    const ok = await ask('이어서 하기', r.confirm, [{ t: '취소' }, { t: '한 번 더 다듬기', v: true, cls: 'btn-navy' }]);
+    const ok = await ask('이어서 하기', r.confirm, [{ t: '취소' }, { t: S.last && S.last.reviewMode ? '최종 검토 다시' : '한 번 더 다듬기', v: true, cls: 'btn-navy' }]);
     if (!ok) return;
     r = await api.post('/api/continue', { ...payload(), job: S.job, force: true });
   }
@@ -396,11 +489,11 @@ $('btnStop').onclick = () => guard(async () => {
 $('btnNew').onclick = () => guard(async () => {
   const js = S.last;
   if (S.newMode) {
-    if (($('topic').value.trim() || $('req').value.trim() || $('sample').value.trim())) {
+    if (($('topic').value.trim() || $('req').value.trim() || $('sample').value.trim() || S.importSet)) {
       const ok = await ask('새 지문', '입력 칸을 모두 비울까요?', [{ t: '취소' }, { t: '비우기', v: true, cls: 'btn-navy' }]);
       if (!ok) return;
     }
-    enterNewMode(); return;
+    enterNewMode(true); return;
   }
   if (js && js.running) {
     const v = await ask('새 지문', `지금 작업이 아직 진행 중입니다.\n\n• 멈추고 새 지문: 지금 작업을 바로 멈춥니다. 나중에 [이어서 하기]로 계속할 수 있습니다.\n• 계속 두고 새 지문: 지금 작업은 뒤에서 계속 돌고, 화면만 새 지문으로 바뀝니다.\n\n어느 쪽이든 지금 작업은 결과 폴더의 ‘${S.job}’ 폴더에 그대로 남습니다.`,
@@ -461,6 +554,18 @@ for (const id of ['optModel', 'optEffort', 'optMax']) {
 const ED_STAGE = { passage: '지문 단계', items: '문항 단계', final: '최종본' };
 function renderEditBar(js) {
   const b = $('btnEdit'), fr = $('btnFinalReview'), note = $('vbNote');
+  $('btnImportClear').hidden = !!js || !S.importSet;
+  if (!js) {
+    b.hidden = false; b.disabled = !!S.editing;
+    b.textContent = S.importSet ? '✎ 넣은 지문·문항 고치기' : '✎ 검토할 지문·문항 넣기';
+    b.title = '남이 만든 지문·문항 세트를 넣고 [▶ 시작]을 누르면, 처음부터 만들지 않고 검토 모드(지문 검토 ‖ 문항 검토 → 사용자 결정)로 진행합니다';
+    fr.hidden = true;
+    const t = S.importSet ? `검토 모드 — 지문 ${S.importSet.passage.replace(/\s/g, '').length}자${S.importSet.items.trim() ? ' · 문항 ' + itemCount(S.importSet.items) + '개' : ''} 넣음` : '';
+    if (note.textContent !== t) note.textContent = t;
+    note.className = 'vb-note' + (t ? ' warn' : '');
+    return;
+  }
+  b.hidden = !$('decideBar').hidden;
   const st = js && js.editStage;
   b.disabled = !st || S.editing;
   b.textContent = st && js.running ? '✎ 일시 정지하고 직접 수정' : '✎ 직접 수정';
@@ -468,17 +573,84 @@ function renderEditBar(js) {
   fr.hidden = !(js && js.final && !js.running);
   fr.textContent = js && js.final && !js.frOk ? '최종 검토 요청' : '최종 검토 다시';
   fr.classList.toggle('btn-navy', !!(js && js.final && !js.frOk)); fr.classList.toggle('btn-line', !(js && js.final && !js.frOk));
-  const t = !js ? '' : js.editPaused ? '일시 정지 — 직접 수정 중' : js.final && !js.frOk && !js.running ? '최종본이 바뀌었습니다 — 최종 검토 전' : '';
+  const t = !js ? '' : js.editPaused ? '일시 정지 — 직접 수정 중' : js.final && !js.frOk && !js.running ? (js.reviewMode && !js.frs.length ? '확정함 — 최종 검토 전' : '최종본이 바뀌었습니다 — 최종 검토 전') : js.reviewMode && !js.final ? '검토 모드 — 남이 만든 세트 검토' : '';
   if (note.textContent !== t) note.textContent = t;
   note.className = 'vb-note' + (t ? ' warn' : '');
 }
 
-const ED = { stage: '', paused: false, orig: '' };
+const ED = { stage: '', paused: false, orig: '', fb: [], fbKey: '', base: '' };
 const edValue = () => [$('edPassage').value, $('edItems').value, $('edAnswers').value].join('\u0001');
 function edDirty() { $('edDirty').hidden = edValue() === ED.orig; }
-['edPassage', 'edItems', 'edAnswers'].forEach(id => $(id).addEventListener('input', edDirty));
+['edPassage', 'edItems', 'edAnswers'].forEach(id => {
+  $(id).addEventListener('input', edDirty);
+  $(id).addEventListener('focus', () => { S.edFocus = id; symTarget(); });
+});
+const itemCount = t => String(t || '').split('\n').filter(l => /^\s*\**\s*\d{1,2}\s*[.．]\s*\S/.test(l) && /[?？]/.test(l)).length;
 
-$('btnEdit').onclick = () => guard(async () => {
+// 직접 수정 창 열기 (stage: passage · items · final · set(검토 모드) · import(시작 전 넣기))
+function openEditor(r) {
+  ED.stage = r.stage; ED.paused = !!r.paused;
+  $('edPassage').value = r.passage || ''; $('edItems').value = r.items || ''; $('edAnswers').value = r.answers || '';
+  const hasItems = r.stage !== 'passage' && (r.items || ['final', 'set', 'import'].includes(r.stage));
+  $('edColI').hidden = !hasItems;
+  const titles = { passage: '지문 단계', items: '문항 단계', final: '최종본', set: '검토 모드', import: '검토할 지문·문항 넣기' };
+  $('edTitle').textContent = r.stage === 'import' ? '검토할 지문·문항 넣기' : `직접 수정 — ${titles[r.stage]}`;
+  ED.base = r.stage === 'import' ? '남이 만든 지문·문항을 붙여 넣으세요. [▶ 시작]을 누르면 검토 모드로 진행합니다.' : `불러온 판: ${r.src}${r.paused ? ' · 진행을 일시 정지했습니다' : ''}`;
+  $('edSub').textContent = ED.base;
+  const hints = {
+    final: '모든 단계가 끝난 최종본입니다. 자유롭게 고치고 [저장만](Ctrl+S) 하거나, [저장하고 최종 검토]로 최종 검토만 다시 할 수 있습니다.<br>고친 내용은 ‘최종 검토’ 탭 아래 ‘사용자 직접 수정 내역’에 남고, 최종 검토자는 이를 되돌리지 않습니다.',
+    passage: '저장하면 새 지문 판(사용자 직접 수정)이 되고, 지문 검토자가 고친 내용까지 포함해 검토합니다. 이후 집필자는 고친 내용을 유지합니다.',
+    items: '저장하면 새 문항 판(사용자 직접 수정)이 되고, 블라인드 풀이·문항 검토를 고친 내용까지 포함해 다시 합니다. 지문을 고치면 승인된 지문이 바뀝니다.',
+    set: '검토 의견은 오른쪽 ‘피드백’ 칸에서 보고, 검토자가 만든 수정 제안본은 [제안본 불러오기]로 한 번에 넣을 수 있습니다(Ctrl+Z로 되돌리기).<br>[저장만](Ctrl+S)은 새 세트로 저장만 하고, [저장하고 다시 검토]는 저장한 세트를 지문 검토·문항 검토로 다시 검토한 뒤 멈춥니다.',
+    import: '지문은 문단마다 빈 줄로 나누고, 문항은 ‘1. … ?’ 머리와 ①~⑤ 선지 모양으로 넣으세요. 정답은 알면 적고, 모르면 비워 두세요(블라인드 풀이로 확인).<br>소재·샘플은 비워도 됩니다. 샘플을 넣으면 그 지문 구조·문항 방식을 기준으로 검토합니다.',
+  };
+  $('edHint').innerHTML = hints[r.stage] || '';
+  $('edSave').textContent = { final: '저장하고 최종 검토', set: '저장하고 다시 검토', import: '넣기' }[r.stage] || '저장하고 검토 이어 가기';
+  $('edSaveOnly').hidden = r.stage === 'import' || (ED.paused && r.stage !== 'final');
+  $('edSaveOnly').textContent = r.stage === 'final' || r.stage === 'set' ? '저장만 (Ctrl+S)' : '저장만 (멈춘 채로)';
+  // 검토 제안본·피드백
+  ED.prop = { p: r.proposalP || '', i: r.proposalI || '', a: r.proposalA || '' };
+  $('edPropP').hidden = !ED.prop.p; $('edPropI').hidden = !ED.prop.i || !hasItems;
+  ED.fb = r.stage === 'set' ? [['p', '지문 검토', r.reviewP], ['i', '문항 검토', r.reviewI]].filter(x => x[2]) : r.stage === 'final' && r.reviewF ? [['f', '최종 검토', r.reviewF]] : [];
+  $('edFbBtn').hidden = !ED.fb.length;
+  $('edFbSeg').innerHTML = ED.fb.map((x, i) => `<button data-fb="${x[0]}" class="${i ? '' : 'on'}">${x[1]}</button>`).join('');
+  $('edFbSeg').querySelectorAll('[data-fb]').forEach(b => { b.onclick = () => showFb(b.dataset.fb); });
+  showFb(ED.fb.length ? ED.fb[0][0] : ''); edFbOpen(r.stage === 'set' && ED.fb.length > 0);
+  $('edSym').hidden = true; S.edFocus = 'edPassage';
+  ED.orig = edValue(); edDirty();
+  S.editing = true; renderDecide(S.last);
+  $('edModal').hidden = false; $('edPassage').focus(); $('edPassage').setSelectionRange(0, 0); $('edPassage').scrollTop = 0;
+}
+function showFb(k) {
+  const x = ED.fb.find(f => f[0] === k);
+  $('edFbSeg').querySelectorAll('[data-fb]').forEach(b => b.classList.toggle('on', b.dataset.fb === k));
+  const t = x ? String(x[2]).replace(/===\s*수정 제안본 시작\s*===[\s\S]*?===\s*수정 제안본 끝\s*===/, '\n(수정 제안본은 위쪽 [제안본 불러오기] 버튼으로 편집 칸에 넣을 수 있습니다)') : '';
+  $('edFbBody').innerHTML = t ? `<div class="wrap">${md(t)}</div>` : '<div class="placeholder">(피드백이 없습니다)</div>';
+  $('edFbBody').scrollTop = 0;
+}
+function edFbOpen(on) { $('edColF').hidden = !on; $('edFbBtn').textContent = on ? '피드백 닫기' : '피드백 보기'; }
+$('edFbBtn').onclick = () => edFbOpen($('edColF').hidden);
+$('edFbClose').onclick = () => edFbOpen(false);
+
+// 칸 전체를 바꾸되 Ctrl+Z로 되돌릴 수 있게
+function replaceField(id, text) {
+  const ta = $(id); ta.focus(); ta.select();
+  if (!document.execCommand('insertText', false, text)) { ta.value = text; ta.dispatchEvent(new Event('input')); }
+  ta.setSelectionRange(0, 0); ta.scrollTop = 0;
+}
+$('edPropP').onclick = () => guard(async () => {
+  const ok = await ask('지문 검토 제안본', '지문 칸을 지문 검토자의 수정 제안본으로 바꿀까요?\n(바꾼 뒤 Ctrl+Z로 되돌릴 수 있습니다)', [{ t: '취소' }, { t: '바꾸기', v: true, cls: 'btn-navy' }]);
+  if (ok) { replaceField('edPassage', ED.prop.p); toast('지문 칸에 제안본을 넣었습니다. 저장해야 반영됩니다.'); }
+});
+$('edPropI').onclick = () => guard(async () => {
+  const ok = await ask('문항 검토 제안본', `문항 칸${ED.prop.a ? '과 정답 칸' : ''}을 문항 검토자의 수정 제안본으로 바꿀까요?\n(바꾼 뒤 Ctrl+Z로 되돌릴 수 있습니다)`, [{ t: '취소' }, { t: '바꾸기', v: true, cls: 'btn-navy' }]);
+  if (!ok) return;
+  replaceField('edItems', ED.prop.i); if (ED.prop.a) replaceField('edAnswers', ED.prop.a);
+  $('edItems').focus(); toast('문항 칸에 제안본을 넣었습니다. 저장해야 반영됩니다.');
+});
+
+async function editBegin() {
+  if (S.newMode || !S.last) { openEditor({ stage: 'import', ...(S.importSet || {}) }); return; }
   const js = S.last; if (!js || !js.editStage) return;
   if (js.running && js.editStage !== 'final' || js.running && js.phase === '최종검토') {
     const what = js.statusText.replace(/…$/, '');
@@ -488,55 +660,169 @@ $('btnEdit').onclick = () => guard(async () => {
   S.editing = true; S.wasRunning = false; renderEditBar(js);
   let r;
   try { r = await api.post('/api/edit/begin', { job: S.job }); } catch (e) { S.editing = false; renderEditBar(S.last); throw e; }
-  ED.stage = r.stage; ED.paused = r.paused;
-  $('edPassage').value = r.passage || ''; $('edItems').value = r.items || ''; $('edAnswers').value = r.answers || '';
-  const hasItems = r.stage !== 'passage' && (r.items || r.stage === 'final');
-  $('edColI').hidden = !hasItems;
-  $('edTitle').textContent = `직접 수정 — ${ED_STAGE[r.stage]}`;
-  $('edSub').textContent = `불러온 판: ${r.src}${r.paused ? ' · 진행을 일시 정지했습니다' : ''}`;
-  const final = r.stage === 'final';
-  $('edHint').innerHTML = final
-    ? '모든 단계가 끝난 최종본입니다. 자유롭게 고치고 [저장만] 하거나, [저장하고 최종 검토]로 최종 검토만 다시 할 수 있습니다.<br>고친 내용은 ‘최종 검토’ 탭 아래 ‘사용자 직접 수정 내역’에 남고, 최종 검토자는 이를 되돌리지 않습니다.'
-    : r.stage === 'passage'
-      ? '저장하면 새 지문 판(사용자 직접 수정)이 되고, 지문 검토자가 고친 내용까지 포함해 검토합니다. 이후 집필자는 고친 내용을 유지합니다.'
-      : '저장하면 새 문항 판(사용자 직접 수정)이 되고, 블라인드 풀이·문항 검토를 고친 내용까지 포함해 다시 합니다. 지문을 고치면 승인된 지문이 바뀝니다.';
-  $('edSave').textContent = final ? '저장하고 최종 검토' : '저장하고 검토 이어 가기';
-  $('edSaveOnly').hidden = ED.paused && !final;
-  $('edSaveOnly').textContent = final ? '저장만' : '저장만 (멈춘 채로)';
-  ED.orig = edValue(); edDirty();
-  $('edModal').hidden = false; $('edPassage').focus(); $('edPassage').scrollTop = 0;
+  openEditor(r);
+}
+$('btnEdit').onclick = () => guard(editBegin);
+$('btnRvEdit').onclick = () => guard(editBegin);
+$('btnImportClear').onclick = () => guard(async () => {
+  const ok = await ask('넣은 세트 지우기', '넣어 둔 검토용 지문·문항을 지울까요?\n지우면 [▶ 시작]은 소재로 처음부터 만드는 작업이 됩니다.', [{ t: '취소' }, { t: '지우기', v: true, cls: 'btn-danger' }]);
+  if (ok) { setImport(null); render(null); }
 });
 
 async function edClose(cancel) {
   if (cancel && edValue() !== ED.orig) {
-    const ok = await ask('직접 수정 취소', '고친 내용을 버리고 닫을까요?', [{ t: '계속 고치기' }, { t: '버리고 닫기', v: true, cls: 'btn-danger' }]);
+    const ok = await ask('직접 수정 취소', ED.stage === 'import' ? '넣은 내용을 버리고 닫을까요?' : '고친 내용을 버리고 닫을까요?', [{ t: '계속 고치기' }, { t: '버리고 닫기', v: true, cls: 'btn-danger' }]);
     if (!ok) return;
   }
   $('edModal').hidden = true; S.editing = false;
+  if (ED.stage === 'import') { render(null); return; }
   if (cancel) {
     const r = await api.post('/api/edit/cancel', { ...payload(), job: S.job });
     if (r.resumed) { S.runJob = S.job; S.wasRunning = true; toast('수정을 취소했습니다. 멈췄던 단계부터 다시 진행합니다.'); }
   }
   poll();
 }
-async function edSave(review) {
+// keep: Ctrl+S — 창을 닫지 않고 저장만
+async function edSave(review, keep) {
+  if (ED.stage === 'import') {
+    const p = $('edPassage').value;
+    setImport(p.trim() ? { passage: p, items: $('edItems').value, answers: $('edAnswers').value } : null);
+    if (keep) { ED.orig = edValue(); edDirty(); toast(S.importSet ? '넣어 두었습니다. [▶ 시작]을 누르면 검토 모드로 진행합니다.' : '지문이 비어 있어 넣은 세트를 지웠습니다.'); return; }
+    $('edModal').hidden = true; S.editing = false; render(null);
+    toast(S.importSet ? '넣어 두었습니다. 필요하면 ② 필수 요구 사항·③ 샘플을 넣고 [▶ 시작]을 누르세요.' : '지문이 비어 있어 넣은 세트를 지웠습니다.');
+    return;
+  }
   const r = await api.post('/api/edit/save', { ...payload(), job: S.job, stage: ED.stage, passage: $('edPassage').value, items: $('edItems').value, answers: $('edAnswers').value, review });
+  if (keep && !r.started) {
+    ED.orig = edValue(); edDirty();
+    const tm = new Date().toTimeString().slice(0, 5);
+    $('edSub').textContent = `${ED.base} · ${tm} ${r.changed ? '저장함' : '바뀐 내용 없음'}`;
+    toast(r.msg || '저장했습니다.'); poll(); return;
+  }
   $('edModal').hidden = true; S.editing = false;
   if (r.started) { S.runJob = S.job; S.wasRunning = true; S.pv = 0; S.iv = 0; }
   toast(r.msg || '저장했습니다.'); poll();
 }
+const isSaveKey = e => (e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyS' || /^[sSㄴ]$/.test(e.key));
 $('edCancel').onclick = () => guard(() => edClose(true));
 $('edSave').onclick = () => guard(() => edSave(true));
 $('edSaveOnly').onclick = () => guard(() => edSave(false));
 $('edModal').addEventListener('keydown', e => {
-  if (e.key === 'Escape') { e.preventDefault(); guard(() => edClose(true)); }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); guard(() => edSave(ED.stage !== 'final')); }
+  if (!$('modal').hidden) return;
+  if (e.key === 'Escape') { e.preventDefault(); if (!$('edSym').hidden) { $('edSym').hidden = true; return; } guard(() => edClose(true)); return; }
+  if (isSaveKey(e)) {
+    e.preventDefault();
+    if (ED.stage !== 'import' && $('edSaveOnly').hidden) { toast('일시 정지 중에는 [저장하고 검토 이어 가기]로 저장합니다.'); return; }
+    guard(() => edSave(false, true));
+  }
 });
 $('btnFinalReview').onclick = () => guard(async () => {
   if (!S.job) return;
   await api.post('/api/final-review', { ...payload(), job: S.job });
   S.runJob = S.job; S.wasRunning = true; toast('최종 검토를 시작합니다. 구조·지문·문항 기준을 다시 적용하고 오타·비문까지 살핍니다.'); poll();
 });
+
+// ── 검토 모드: 다음 단계 고르기 ─────────────────────────────
+async function rvDecide(action) {
+  if (!S.job) return;
+  const js = S.last, k = js && js.rm ? js.rm.setV : '';
+  if (action === 'finalize') {
+    const ok = await ask('이대로 확정', `세트 v${k}을 최종본으로 정할까요?\n\n확정한 뒤에도 [✎ 직접 수정]으로 자유롭게 고칠 수 있고, [최종 검토 요청]으로 구조·지문·문항·형식(오타·비문)을 한 번에 점검할 수 있습니다.`, [{ t: '취소' }, { t: '확정', v: true, cls: 'btn-navy' }]);
+    if (!ok) return;
+  }
+  const r = await api.post('/api/review/decide', { ...payload(), job: S.job, action });
+  if (r.started) { S.runJob = S.job; S.wasRunning = true; S.pv = 0; S.iv = 0; }
+  S.reqSaved = $('req').value; reqBadge();
+  toast(r.msg || '진행합니다.'); poll();
+}
+$('btnRvAi').onclick = () => guard(() => rvDecide('ai'));
+$('btnRvFinal').onclick = () => guard(() => rvDecide('finalize'));
+$('btnRvReview').onclick = () => guard(() => rvDecide('review'));
+
+// ── 자주 쓰는 기호 ─────────────────────────────────────────
+const SYMC = { ga: '㉠㉡㉢㉣㉤㉥㉦㉧㉨㉩㉪㉫㉬㉭', a: 'ⓐⓑⓒⓓⓔⓕⓖⓗⓘⓙⓚⓛ', gaa: '㉮㉯㉰㉱㉲㉳㉴㉵', A: 'ⒶⒷⒸⒹⒺ' };
+const MARKS = [
+  { k: 'ga', t: '㉠<구절>', d: '구절을 선택하고 누르면 감쌉니다 → 한글 파일: ‘㉠ 구절’처럼 원문자 뒤 구절에 밑줄 (다음 기호 자동)' },
+  { k: 'a', t: 'ⓐ<구절>', d: '어휘 문항용 → 한글 파일: ‘ⓐ 구절’ + 밑줄 (다음 기호 자동)' },
+  { k: 'u', t: '<u>구절</u>', d: '기호 없는 밑줄 → 한글 파일: 밑줄만 그은 구절' },
+  { k: 'brk', t: '[A] … [/A]', d: '문장·문단 구간을 선택해 감쌉니다 → 한글 파일: 구간 왼쪽에 [A] 대괄호(구간 높이에 맞춤). 이미 있으면 [B]로' },
+  { k: 'bogi', t: '<보기>', d: '문항 칸에 한 줄로 → 한글 파일: <보기> 상자(표). 아래 줄부터 선지 ① 앞까지가 상자 안에 들어감' },
+  { k: 'pt', t: '[3점]', d: '발문 끝에 → 한글 파일: ‘기호’ 글자 모양의 [3점]' },
+  { k: 'ga2', t: '(가) · (나)', d: '지문 칸에 한 줄로 → 한글 파일: (가)·(나) 지문 제목 (주제 통합형). 다음 차례 자동' },
+];
+const PUNCT = ['·', '…', '―', '–', '※', '→', '←', '↔', '⇒', '⇔', '∴', '∵', '×', '÷', '±', '≠', '≤', '≥', '≒', '∼', '°', '℃', '%', '○', '●', '◎', '□', '■', '△', '▲', '▽', '▼', '◇', '◆', '☆', '★', '√', '∞'];
+const PAIRS = ['‘’', '“”', '「」', '『』', '〈〉', '《》', '()', '[]'];
+function fieldText() { return $('edPassage').value + '\n' + $('edItems').value; }
+function nextCirc(k) { const t = fieldText(); for (const c of SYMC[k]) if (!t.includes(c)) return c; return SYMC[k][0]; }
+function nextLetter() { const t = $('edPassage').value; for (const c of 'ABCDEFGH') if (!t.includes(`[${c}]`)) return c; return 'A'; }
+function nextSub() { const t = $('edPassage').value; for (const c of '가나다라마') if (!new RegExp(`^\\s*\\(${c}\\)\\s*$`, 'm').test(t)) return c; return '가'; }
+
+function buildSym() {
+  const btn = (label, data, title, cls = 'sym') => `<button type="button" class="${cls}" ${data} title="${esc(title)}">${label}</button>`;
+  let h = `<div class="sym-top"><b>자주 쓰는 기호</b><span id="symWhere"></span><span>· 구절을 드래그해 선택하고 누르면 감싸고, 선택 없이 누르면 그 자리에 넣습니다 · Esc 닫기</span></div>`;
+  h += `<div class="sym-g"><div class="sym-h">한글 파일에서 모양이 바뀌는 표지</div><div class="sym-mk">` +
+    MARKS.map(m => btn(`<span data-mklabel="${m.k}">${esc(m.t)}</span><em>${esc(m.d)}</em>`, `data-mk="${m.k}"`, m.d)).join('') + `</div>` +
+    `<p class="sym-note">이 밖에 발문의 ‘적절하지 <u>않은</u>’·‘<u>아닌</u>’은 한글 파일에서 자동으로 밑줄이 그어지고, 곧은 따옴표(' ")는 둥근 따옴표(‘ ’ “ ”)로 바뀝니다. 발문·선지·&lt;보기&gt; 안의 [A]·&lt;보기&gt;는 ‘기호’ 글자 모양으로 바뀝니다.</p></div>`;
+  const circ = (k, title) => `<div class="sym-g"><div class="sym-h">${title}</div><div class="sym-row">${[...SYMC[k]].map(c => btn(c, `data-circ="${c}"`, `${c} — 선택한 구절이 있으면 ${c}<구절>로 감쌈`)).join('')}</div></div>`;
+  h += circ('ga', '원문자 ㉠ <small>선택한 구절이 있으면 ㉠<구절>(한글: 원문자 + 밑줄)로 감싸고, 없으면 기호만 넣습니다</small>');
+  h += circ('a', '원문자 ⓐ <small>어휘 문항 표지</small>') + circ('gaa', '원문자 ㉮') + circ('A', '원문자 Ⓐ');
+  h += `<div class="sym-g"><div class="sym-h">선지 번호</div><div class="sym-row">${[...'①②③④⑤⑥⑦⑧⑨⑩'].map(c => btn(c, `data-ins="${c}"`, c)).join('')}</div></div>`;
+  h += `<div class="sym-g"><div class="sym-h">문장 부호·기호 <small>짝 기호는 선택한 글을 감쌉니다</small></div><div class="sym-row">` +
+    PAIRS.map(p => btn(`${p[0]} ${p[1]}`, `data-pair="${esc(p)}"`, `${p[0]}…${p[1]} — 선택한 글을 감쌈`)).join('') +
+    PUNCT.map(c => btn(c, `data-ins="${esc(c)}"`, c === '·' ? '가운뎃점 (·)' : c)).join('') + `</div></div>`;
+  $('edSym').innerHTML = h;
+  // 버튼을 눌러도 편집 칸의 커서·선택이 그대로 남게
+  $('edSym').addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+  $('edSym').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.circ) symCirc(b.dataset.circ, true);
+    else if (b.dataset.ins) edInsert(b.dataset.ins);
+    else if (b.dataset.pair) edInsert(b.dataset.pair[0], b.dataset.pair[1]);
+    else if (b.dataset.mk) symMark(b.dataset.mk);
+    symLabels();
+  });
+}
+function symTarget() {
+  const w = $('symWhere'); if (!w) return;
+  w.textContent = '넣을 칸: ' + ({ edPassage: '지문', edItems: '문항', edAnswers: '정답' }[S.edFocus] || '지문');
+}
+function symLabels() {
+  const set = (k, t) => { const el = document.querySelector(`[data-mklabel="${k}"]`); if (el) el.textContent = t; };
+  set('ga', `${nextCirc('ga')}<구절>`); set('a', `${nextCirc('a')}<구절>`);
+  const L = nextLetter(); set('brk', `[${L}] … [/${L}]`); set('ga2', `(${nextSub()})`);
+}
+$('edSymBtn').onclick = () => { const p = $('edSym'); p.hidden = !p.hidden; if (!p.hidden) { symTarget(); symLabels(); } $(S.edFocus || 'edPassage').focus(); };
+
+function edField() { const id = S.edFocus || 'edPassage'; const el = $(id); return el && !el.closest('[hidden]') ? el : $('edPassage'); }
+// before + (선택한 글) + after 를 넣는다. 선택이 없으면 커서를 before와 after 사이에 둔다.
+function edInsert(before, after = '', opt = {}) {
+  const ta = edField(); ta.focus();
+  const s = ta.selectionStart, e = ta.selectionEnd, v = ta.value, sel = v.slice(s, e);
+  let pre = before, post = after;
+  if (opt.line) { if (s > 0 && v[s - 1] !== '\n') pre = '\n' + pre; if (e < v.length && v[e] !== '\n') post += '\n'; else if (e >= v.length) post += '\n'; }
+  const text = pre + sel + post;
+  if (!document.execCommand('insertText', false, text)) { ta.setRangeText(text, s, e, 'end'); ta.dispatchEvent(new Event('input')); }
+  if (!sel && after && !opt.line) { const p = s + pre.length; ta.setSelectionRange(p, p); }
+}
+function symCirc(c, wrapIfSel) {
+  const ta = edField(); const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+  if (wrapIfSel && sel) {
+    if (/[\n<>]/.test(sel)) { toast('표지로 감쌀 구절은 한 줄 안에서, < > 없이 골라 주세요.'); return; }
+    edInsert(c + '<', '>');
+  } else edInsert(c);
+}
+function symMark(k) {
+  const ta = edField(); const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+  if (k === 'ga' || k === 'a') {
+    if (/[\n<>]/.test(sel)) { toast('표지로 감쌀 구절은 한 줄 안에서, < > 없이 골라 주세요.'); return; }
+    edInsert(nextCirc(k) + '<', '>');
+  } else if (k === 'u') edInsert('<u>', '</u>');
+  else if (k === 'brk') { const L = nextLetter(); edInsert(`[${L}]`, `[/${L}]`); }
+  else if (k === 'bogi') edInsert('<보기>', '', { line: true });
+  else if (k === 'pt') edInsert(sel ? '' : ' [3점]', sel ? ' [3점]' : '');
+  else if (k === 'ga2') edInsert(`(${nextSub()})`, '', { line: true });
+}
+buildSym();
 
 // ── 지침 수정 ──────────────────────────────────────────────
 const G = { key: null, orig: '' };
@@ -593,7 +879,7 @@ $('gmReset').onclick = () => guard(async () => {
 document.querySelectorAll('[data-guide]').forEach(b => { b.onclick = () => guard(() => openGuide(b.dataset.guide)); });
 document.addEventListener('keydown', e => {
   if ($('guideModal').hidden || !$('modal').hidden) return;
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); guard(saveGuide); }
+  if (isSaveKey(e)) { e.preventDefault(); guard(saveGuide); }
   else if (e.key === 'Escape') { e.preventDefault(); guard(closeGuide); }
 });
 window.addEventListener('beforeunload', e => { if (gDirty()) { e.preventDefault(); e.returnValue = ''; } });

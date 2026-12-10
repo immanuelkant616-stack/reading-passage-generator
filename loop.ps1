@@ -7,6 +7,8 @@
 #   4단계 최종 검토: 최종검토자가 구조·지문·문항 기준과 형식(오타·비문)을 총점검, 형식 교정은 최종본에 바로 반영
 #   사용자 직접 수정(화면): 사용자수정.md에 남고, 제작자·검토자에게 '유지할 사용자 수정'으로 넘어간다.
 #   최종본이 마지막 최종 검토 뒤에 바뀌었으면(사용자 수정) 3단계를 건너뛰고 최종 검토만 한다.
+#   검토 모드(검토모드.txt): 사용자가 가져온 세트(세트vNN.md)를 지문 검토 ‖ (블라인드 풀이 → 문항 검토)로 동시에 검토하고 멈춘다.
+#     사용자가 'AI에게 수정 맡기기'(AI수정요청.txt)를 고르면 집필자·문항제작자가 피드백대로 고쳐 다음 세트를 만들고 다시 검토한 뒤 멈춘다.
 #   어디까지 했는지는 작업 폴더의 파일로 판단하므로, 다시 실행하면 이어서 한다.
 #   멈춤: 작업 폴더에 STOP 파일 → 진행 중인 단계를 마치고 멈춤
 param(
@@ -259,7 +261,8 @@ try {
   if ($sampleItems) { Write-Utf8 (Get-RunPath '샘플_지문.md') $sample; Write-Utf8 (Get-RunPath '샘플_문항.md') $sampleItems }
   $format = (Read-Utf8 (Get-RunPath '유형.txt')).Trim()
   if (-not $format) { $format = '자동' }
-  if (-not $topic.Trim()) { throw '소재가 비어 있습니다.' }
+  $reviewMode = Test-Path -LiteralPath (Get-RunPath '검토모드.txt')
+  if (-not $topic.Trim()) { if ($reviewMode) { $topic = '(소재 입력 없음 — 검토할 지문의 소재를 따른다)' } else { throw '소재가 비어 있습니다.' } }
   $sampleProfile = if ($sample.Trim()) { Get-ParaProfile $sample } else { '(샘플 없음)' }
   if (-not $sample.Trim()) { $sample = '(제공되지 않음 — 평가원 기출의 일반 수준을 기준으로 한다)' }
   $maxText = if ($MaxRounds -gt 0) { "단계별 최대 $MaxRounds 회차" } else { '회차 제한 없음' }
@@ -297,6 +300,12 @@ try {
   $uc = 0; [void][int]::TryParse((Read-Utf8 (Get-RunPath '문항수_사용자.txt')).Trim(), [ref]$uc)
   if ($uc -gt 0) { $itemTarget = $uc; $itemTargetWhy = '사용자가 직접 고친 문항 수' }
   $itemRule = if ($itemTarget -gt 0) { "정확히 ${itemTarget}개 ($itemTargetWhy). 예외 없음 — 지문에 [A]·㉠ 같은 표지가 남는다는 이유로도 문항을 더하거나 빼지 않는다. 스크립트가 문항 본문의 문항 수를 세어, 다르면 풀이·검토 없이 자동 REVISE한다." } else { '(정해지지 않음 — 문항제작자.md 3절 표준 구성을 따른다)' }
+  if ($reviewMode -and $itemTargetWhy -notlike '사용자*') {
+    $ff0 = Get-RunPath '최종_지문과문항.md'
+    $src0 = if (Test-Path -LiteralPath $ff0) { Read-Utf8 $ff0 } else { $l0 = @(Get-ChildItem -LiteralPath $RunDir -Filter '세트v*.md' | Where-Object { $_.Name -match '^세트v\d+\.md$' } | Sort-Object Name); if ($l0.Count) { Read-Utf8 $l0[-1].FullName } else { '' } }
+    $c0 = Get-ItemTotal (Get-ViewParts $src0).items
+    if ($c0 -gt 0) { $itemRule = "정확히 ${c0}개 (검토 모드 — 사용자가 가져온 세트의 문항 수). 문항을 더하거나 빼지 않는다." }
+  }
   if ($itemTarget -gt 0) { Write-Log "문항 수 고정: ${itemTarget}개 ($itemTargetWhy)" }
 
   $approvedFile = Get-RunPath '최종지문_원본.md'
@@ -315,6 +324,249 @@ try {
   $passageOk = Test-Path -LiteralPath $approvedFile
   $halt = $false
 
+  # ════════ 검토 모드: 사용자가 가져온 지문·문항 세트 ════════
+  if ($reviewMode -and -not (Test-Path -LiteralPath (Get-RunPath '최종_지문과문항.md'))) {
+    $setList = @(Get-ChildItem -LiteralPath $RunDir -Filter '세트v*.md' | Where-Object { $_.Name -match '^세트v\d+\.md$' } | Sort-Object Name)
+    if (-not $setList.Count) { throw '검토할 지문·문항(세트v01.md)이 없습니다.' }
+    $k = [int]([regex]::Match($setList[-1].Name, '\d+').Value)
+    $aiReq = Get-RunPath 'AI수정요청.txt'
+    $rmNote = @"
+# 검토 모드 안내
+이 세트는 이 프로그램의 에이전트가 만든 것이 아니라 사용자가 가져온(다른 사람이 만든) 지문·문항이다. 구조 설계·집필 메타데이터·해설은 없다. 지침의 기준과 출력 형식은 그대로 따르되, '확정 구조' 대조는 참고 샘플(있으면)과 평가원 기출의 일반 구조를 기준으로 한다. 검토 결과는 사용자가 읽고 직접 고치거나 AI에게 수정을 맡기는 데 쓰인다. 지적은 위치와 고치는 방법을 구체적으로 쓴다.
+출력 맨 끝에 반드시 아래 구역을 덧붙인다(구분 줄은 글자 그대로):
+=== 수정 제안본 시작 ===
+(Must-Fix를 모두, Should-Fix는 타당한 것만 반영해 고친 전체 본문. 고칠 것이 없으면 원문 그대로. 표지 ㉠<…>·ⓐ<…>·[A]…[/A]·<u>…</u>와 줄 모양은 유지)
+=== 수정 제안본 끝 ===
+"@
+    while ($true) {
+      $setPath = Get-RunPath "세트v$(NN $k).md"
+      $set = Get-ViewParts (Read-Utf8 $setPath)
+      $nPassage = $set.passage; $nItems = $set.items
+      $prPath = Get-RunPath "세트v$(NN $k)-지문검토.md"; $irPath = Get-RunPath "세트v$(NN $k)-문항검토.md"; $svPath = Get-RunPath "세트v$(NN $k)-풀이.md"
+      $needI = [bool]$nItems.Trim()
+      $icnt = Get-ItemTotal $nItems
+      $rmRule = if ($itemTargetWhy -eq '사용자 요청' -or $itemTargetWhy -eq '사용자가 직접 고친 문항 수') { $itemRule } elseif ($icnt -gt 0) { "정확히 ${icnt}개 (사용자가 가져온 세트의 문항 수). 문항을 더하거나 빼지 않는다." } else { '(문항 없음)' }
+      # 필수 요구 사항이 바뀌었으면 최근 세트를 다시 검토한다
+      if ($reqNew -and (Test-Path -LiteralPath $prPath) -and -not (Test-Path -LiteralPath $aiReq)) {
+        foreach ($f in @($prPath, $irPath, $svPath)) { if (Test-Path -LiteralPath $f) { Backup-Review $f; Remove-Item -LiteralPath $f -Force } }
+        $reqNew = $false
+        Write-Log "필수 요구 사항으로 세트 v$k 를 다시 검토함 (이전 검토는 이전검토 폴더에 보관)"
+      }
+      $hasP = Test-Path -LiteralPath $prPath; $hasI = (-not $needI) -or (Test-Path -LiteralPath $irPath)
+      $measureN = Measure-Body $nPassage
+      if (-not $hasP -or -not $hasI) {
+        if (Test-Stop) { Stop-Run '사용자가 정지함' "정지 요청으로 멈춤. (세트 v$k 검토는 '이어서 하기'로 진행)"; $halt = $true; break }
+        Set-State "세트검토|$k"
+        Write-Log "■ 검토 모드: 세트 v$k 검토 시작 — 지문 검토와 문항 검토(블라인드 풀이 → 문항 검토)를 동시에 진행"
+        [void](Write-View "□ 세트 v$k — 지문·문항 검토 중" $nPassage $nItems $set.answers)
+        $prevPR = if ($k -gt 1) { Read-Utf8 (Get-RunPath "세트v$(NN ($k - 1))-지문검토.md") } else { '' }
+        $prevIR = if ($k -gt 1) { Read-Utf8 (Get-RunPath "세트v$(NN ($k - 1))-문항검토.md") } else { '' }
+        $prIn = @"
+# 현재 라운드
+세트 v$k (검토 모드 — 검토 대상: 사용자가 가져온 지문)
+
+$rmNote
+(이 검토에서 제안본은 '지문 전체'다.)
+
+# 지문 유형 지정
+$format
+
+# 소재
+$topic
+
+# 필수 요구 사항 (사용자 — 최우선, 가장 먼저 확인)
+$reqR
+
+$ueR# 참고 평가원 지문(샘플)
+$sample
+
+# 샘플 실측 (스크립트 계산: 공백 포함, 줄바꿈 제외)
+$sampleProfile
+
+# 실측 분량 (스크립트 계산: 공백 포함, 줄바꿈 제외, 표지 포함)
+$measureN
+$(Get-ParaProfile $nPassage)
+
+# 검토 대상 지문 (세트 v$k)
+$nPassage
+
+# 이 지문에 딸린 문항 (참고 — 문항이 가리키는 표지·근거 문장 확인용)
+$(Or-None $nItems '(없음)')
+
+# 직전 지문 검토 의견
+$(Or-None $prevPR '(없음 — 첫 검토)')
+"@
+        $jp = $null; $js = $null; $ji = $null; $errs = @(); $solve = ''
+        if (-not $hasP) { $jp = Start-Agent (Get-RolePath '검토자.md') $prIn }
+        if (-not $hasI) {
+          if (Test-Path -LiteralPath $svPath) { $solve = Read-Utf8 $svPath }
+          else { $js = Start-Agent (Get-RolePath '문항풀이자.md') "# 지문`n`n$nPassage`n`n# 문항`n`n$nItems" }
+        }
+        if ($js) {
+          try { $rs = Wait-Agent $js; $solve = $rs.Text; Write-Utf8 $svPath $solve; Write-Log "세트 v$k 블라인드 풀이 완료 ($($rs.Sec)초)" } catch { $errs += "블라인드 풀이 — $($_.Exception.Message)" }
+        }
+        if (-not $hasI -and $solve) {
+          Set-State "세트검토|$k"
+          $irIn = @"
+# 현재 라운드
+세트 v$k (검토 모드 — 검토 대상: 사용자가 가져온 문항)
+
+$rmNote
+(이 검토에서 제안본은 '문항 전체'이고, 제안본 마지막 줄에 '[정답] 1번 ③ / 2번 ⑤ …' 형식으로 정답을 쓴다.)
+
+# 필수 요구 사항 (사용자 — 최우선, 가장 먼저 확인)
+$reqRI
+
+# 확정 지문 (검토 대상 세트의 지문)
+$nPassage
+
+# 블라인드 풀이 결과 (정답·해설을 보지 않은 별도 풀이자)
+$solve
+
+# 문항 수 (고정)
+$rmRule
+
+# 참고 샘플 문항
+$(Or-None $sampleItems '(없음 — 평가원 기출의 일반 출제 방식을 기준으로 한다)')
+
+$ueR# 검토 대상 문항 (세트 v$k — 사용자가 가져온 문항, 해설 없음)
+$nItems
+
+# 출제자가 밝힌 정답
+$(Or-None $set.answers '(없음 — 블라인드 풀이와 지문 근거로 판단한다)')
+
+# 직전 문항 검토 의견
+$(Or-None $prevIR '(없음 — 첫 검토)')
+"@
+          $ji = Start-Agent (Get-RolePath '문항검토자.md') $irIn
+        }
+        $pv = ''; $iv = ''
+        if ($jp) {
+          try { $r = Wait-Agent $jp; Write-Utf8 $prPath $r.Text; $pv = Get-Verdict $r.Text; Write-Log "세트 v$k 지문 검토 완료 ($($r.Sec)초) — 판정 $pv, Must-Fix $(Get-MustFixCount $r.Text)개" } catch { $errs += "지문 검토 — $($_.Exception.Message)" }
+        }
+        if ($ji) {
+          try { $r = Wait-Agent $ji; Write-Utf8 $irPath $r.Text; $iv = Get-Verdict $r.Text; Write-Log "세트 v$k 문항 검토 완료 ($($r.Sec)초) — 판정 $iv, Must-Fix $(Get-MustFixCount $r.Text)개" } catch { $errs += "문항 검토 — $($_.Exception.Message)" }
+        }
+        if ($errs.Count) { throw ($errs -join ' / ') }
+        continue
+      }
+
+      # 검토가 끝난 세트: AI 수정 요청이 있으면 고치고, 없으면 사용자 결정을 기다린다
+      $pvd = Get-Verdict (Read-Utf8 $prPath); $ivd = if ($needI) { Get-Verdict (Read-Utf8 $irPath) } else { '문항 없음' }
+      if (-not (Test-Path -LiteralPath $aiReq)) {
+        [void](Write-View "□ 세트 v$k — 검토 완료 (지문 $pvd · 문항 $ivd) · 다음 행동을 고르세요" $nPassage $nItems $set.answers)
+        Stop-Run "결정 대기 — 세트 v$k 검토 완료 (지문 $pvd · 문항 $ivd)" "세트 v$k 검토 완료 — 지문 $pvd · 문항 $ivd. 사용자 결정 대기 (직접 수정 / AI에게 수정 맡기기 / 이대로 확정)."
+        $halt = $true; break
+      }
+      if (Test-Stop) { Stop-Run '사용자가 정지함' "정지 요청으로 멈춤. (AI 수정은 '이어서 하기'로 진행)"; $halt = $true; break }
+      $k2 = $k + 1
+      $pr = Read-Utf8 $prPath; $ir = if ($needI) { Read-Utf8 $irPath } else { '' }
+      $solve = Read-Utf8 $svPath
+      # 1) 지문 수정 (집필자)
+      Set-State "AI지문수정|$k2"
+      Write-Log "AI 수정: 세트 v$k 의 지문 검토 피드백으로 지문 수정 시작 (집필자)"
+      $pwIn = @"
+# 작업
+검토 모드 수정 — 사용자가 가져온 기존 지문을 검토 피드백에 맞춰 고친다. 처음부터 새로 쓰지 말고 원래 지문의 구조와 문장을 최대한 살린다. 지문 검토의 Must-Fix는 모두, Should-Fix는 타당한 것만 반영하고, 문항 검토의 '지문 표지/미세 수정 권고'도 참고한다. 지문 속 표지(㉠<…>, ⓐ<…>, [A]…[/A], <u>…</u>)는 문항이 가리키므로 위치와 표기를 유지한다(피드백이 바꾸라고 한 경우만 예외). 출력은 지침의 출력 형식을 따르되 '### 2.' 구역에 고친 지문 전체를 쓰고, 개정 로그에 피드백별 반영 내용을 적는다.
+
+# 이번 출력 버전
+세트 v$k2
+
+# 지문 유형 지정
+$format
+
+# 소재
+$topic
+
+# 필수 요구 사항 (사용자 — 최우선)
+$reqW
+
+$ueW# 참고 평가원 지문(샘플)
+$sample
+
+# 샘플 실측
+$sampleProfile
+
+# 고칠 지문 (세트 v$k)
+$nPassage
+
+# 실측 분량
+$measureN
+$(Get-ParaProfile $nPassage)
+
+# 이 지문에 딸린 문항 (참고 — 문항의 표지·근거 문장을 함부로 없애지 않는다)
+$(Or-None $nItems '(없음)')
+
+# 지문 검토 피드백
+$pr
+
+# 문항 검토 피드백 (참고 — '지문 표지/미세 수정 권고' 위주)
+$(Or-None $ir '(없음)')
+"@
+      $r = Invoke-Agent (Get-RolePath '집필자.md') $pwIn
+      Write-Utf8 (Get-RunPath "세트v$(NN $k2)-지문수정.md") $r.Text
+      $newP = Get-Section $r.Text '2'
+      if (-not $newP) { $newP = $nPassage; Write-Log '집필자 출력에서 ### 2. 지문 본문을 찾지 못해 지문은 그대로 둠' }
+      Write-Log "AI 지문 수정 완료 ($($r.Sec)초) — 실측 $(Measure-Body $newP)"
+      # 2) 문항 수정 (문항 제작자)
+      $newI = $nItems; $newA = $set.answers
+      if ($needI) {
+        if (Test-Stop) { Stop-Run '사용자가 정지함' '정지 요청으로 멈춤. (AI 문항 수정은 이어서 하기로 진행)'; $halt = $true; break }
+        Set-State "AI문항수정|$k2"
+        Write-Log 'AI 수정: 문항 검토 피드백과 고친 지문으로 문항 수정 시작 (문항 제작자)'
+        $iwIn = @"
+# 작업
+검토 모드 수정 — 사용자가 가져온 기존 문항을 검토 피드백에 맞춰 고친다. 새로 출제하지 말고 원래 문항 설계(순서·유형·발문 방식)를 살린다. 문항 검토의 Must-Fix는 모두, Should-Fix는 타당한 것만 반영한다. 지문이 고쳐졌으면 각 문항의 근거 문장이 고친 지문에 그대로 있는지 확인해 맞춘다. 출력은 지침의 출력 형식 그대로('### 1.'의 정답 분포, '### 2.' 문항 본문)이다.
+
+# 이번 출력 버전
+세트 v$k2
+
+# 지문 유형
+$format
+
+# 소재 및 사용자 요청
+$topic
+
+# 필수 요구 사항 (사용자 — 최우선)
+$reqW
+
+$ueW# 문항 수 (고정)
+$rmRule
+
+# 확정 지문 (AI가 고친 지문 — 본문 수정 불가, 표지 추가만 제안 가능)
+$newP
+
+# 고칠 문항 (세트 v$k)
+$nItems
+
+# 원래 정답
+$(Or-None $set.answers '(없음)')
+
+# 참고 샘플 문항
+$(Or-None $sampleItems '(없음 — 평가원 기출의 일반 출제 방식을 따른다)')
+
+# 블라인드 풀이 결과 (세트 v$k)
+$(Or-None $solve '(없음)')
+
+# 문항 검토 피드백
+$ir
+"@
+        $r = Invoke-Agent (Get-RolePath '문항제작자.md') $iwIn
+        Write-Utf8 (Get-RunPath "세트v$(NN $k2)-문항수정.md") $r.Text
+        $x = Get-Section $r.Text '2'
+        if ($x) { $newI = $x } else { Write-Log '문항 제작자 출력에서 ### 2. 문항 본문을 찾지 못해 문항은 그대로 둠' }
+        $a2 = Get-Answers $r.Text; if ($a2) { $newA = $a2 }
+        $mk = Apply-Markers $newP $r.Text; $newP = $mk.Text
+        $c2 = Get-ItemTotal $newI
+        Write-Log "AI 문항 수정 완료 ($($r.Sec)초) — 문항 ${c2}개, 정답: $(Or-None $newA '?') / 표지: $($mk.Log -replace "`n", '; ')$(if ($icnt -gt 0 -and $c2 -ne $icnt) { " · 주의: 문항 수가 ${icnt}개에서 ${c2}개로 바뀜" })"
+      }
+      Write-Utf8 (Get-RunPath "세트v$(NN $k2).md") (Write-View "□ 세트 v$k2 — AI 수정 (세트 v$k 피드백 반영)" $newP $newI $newA)
+      Remove-Item -LiteralPath $aiReq -Force
+      Write-Log "세트 v$k2 저장 (AI 수정) — 이어서 다시 검토"
+      $k = $k2
+    }
+  }
+
   # ════════ 1단계: 구조 (구조 설계자 a ⇄ 지문 제작자 b) ════════
   #   a는 자료를 탐색해 구조를 짜고, b는 그동안 샘플 구조를 분석해 두었다가 그 기준으로 a의 구조를 수용·거부한다.
   $structFile = Get-RunPath '최종구조.md'
@@ -323,7 +575,7 @@ try {
   $structOk = Test-Path -LiteralPath $structFile
   # 구조 단계가 생기기 전에 시작된 작업(지문이 이미 있음)은 구조 단계를 건너뛴다
   $structSkip = $passageOk -or ((-not $structOk) -and @(Get-ChildItem -LiteralPath $RunDir -Filter 'v*-집필.md').Count -gt 0)
-  if (-not $structOk -and -not $structSkip) {
+  if (-not $reviewMode -and -not $structOk -and -not $structSkip) {
     $analysis = Read-Utf8 $analysisFile
     $design = ''; $sreview = ''; $sround = 1; $needSReview = $false
     $lastS = Get-ChildItem -LiteralPath $RunDir -Filter '구조v*-설계.md' | Sort-Object Name | Select-Object -Last 1
@@ -490,7 +742,7 @@ $(Or-None $sreview '(없음 — 첫 검토)')
   }
 
   # ════════ 2단계: 지문 ════════
-  if (-not $passageOk -and -not $halt) {
+  if (-not $reviewMode -and -not $passageOk -and -not $halt) {
     $draft = ''; $body = ''; $review = ''; $measure = ''; $round = 1; $needReview = $false
     $last = Get-ChildItem -LiteralPath $RunDir -Filter 'v*-집필.md' | Sort-Object Name | Select-Object -Last 1
     if ($last) {
@@ -625,7 +877,7 @@ $(Or-None $review '(없음 — 첫 검토)')
   if ($finalStale -and -not $halt) { Write-Log '■ 최종본이 마지막 최종 검토 뒤에 바뀜 — 문항 단계는 건너뛰고 4단계 최종 검토만 진행' }
 
   # ════════ 3단계: 문항 ════════
-  if ($passageOk -and -not $halt -and -not $finalStale) {
+  if (-not $reviewMode -and $passageOk -and -not $halt -and -not $finalStale) {
     $approved = Read-Utf8 $approvedFile
     $pv = [regex]::Match((Read-Utf8 (Get-RunPath '최종지문.md')), 'v(\d+)').Groups[1].Value
     $base = Get-Section $approved '2'

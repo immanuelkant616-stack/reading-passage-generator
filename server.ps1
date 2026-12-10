@@ -1,9 +1,12 @@
 ﻿# 독서 지문 제작기 — 화면용 로컬 서버 (http://localhost:47615/)
 # 화면(화면\index.html)은 이 서버에 1~2초마다 상태를 묻고, 버튼을 누르면 loop.ps1을 띄우거나 멈춘다.
 # 창을 닫아도 loop.ps1은 따로 돌기 때문에 작업은 계속된다. 서버는 10분 동안 요청이 없으면 스스로 끝난다.
+# server.ps1이 고쳐지면(문법 검사 통과 시) 요청 사이에 스스로 새 코드로 다시 뜬다 — 작업 상태는 결과 폴더 파일에 있으므로 돌던 작업은 그대로 이어진다.
 param([int]$Port = 47615, [int]$IdleMinutes = 10)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$selfPath = $MyInvocation.MyCommand.Path
+$codeStamp = (Get-Item -LiteralPath $selfPath).LastWriteTimeUtc.Ticks
 $results = Join-Path $root '결과'
 $web = Join-Path $root '화면'
 $utf8 = New-Object Text.UTF8Encoding($false)
@@ -23,6 +26,9 @@ $phaseText = @{
   '블라인드풀이' = '3단계 · 문항 v{0} 블라인드 풀이 중'
   '문항검토' = '3단계 · 문항 v{0} 검토 중'
   '최종검토' = '4단계 · 최종 검토 v{0} 중 (구조·지문·문항·형식 총점검)'
+  '세트검토' = '검토 모드 · 세트 v{0} 지문 검토 ‖ 문항 검토(블라인드 풀이 → 검토) 동시 진행 중'
+  'AI지문수정' = '검토 모드 · AI가 피드백대로 지문 수정 중 → 세트 v{0}'
+  'AI문항수정' = '검토 모드 · AI가 피드백대로 문항 수정 중 → 세트 v{0}'
 }
 
 # 화면에서 고칠 수 있는 지침 파일. must: 프로그램이 읽는 글귀(지우면 경고)
@@ -191,6 +197,7 @@ function Get-EditStage([string]$dir) {
   $st = Get-State $dir; $running = (Get-RunPid $dir) -ne 0
   $itemPh = @('문항제작', '블라인드풀이', '문항검토', '준비')
   if ((Test-Path -LiteralPath (Join-Path $dir '최종_지문과문항.md')) -and -not ($running -and $itemPh -contains $st.phase)) { return 'final' }
+  if (Test-ReviewMode $dir) { if ((Get-SetVersions $dir).Count) { return 'set' } else { return '' } }
   if (Test-Path -LiteralPath (Join-Path $dir '최종지문_원본.md')) { return 'items' }
   if (Get-LatestFile $dir 'v*-집필.md') { return 'passage' }
   return ''
@@ -217,11 +224,14 @@ function New-UserItemVersion([string]$dir, [string]$items, [string]$answers, [st
   if ($items) { $x = Set-Section $t '2' $items; if ($x) { $t = $x } }
   if ($answers) { $t = [regex]::Replace($t, '(?m)(정답 분포\**\s*[:：]\s*\**\s*).+$', { param($m) $m.Groups[1].Value + $answers }, 1) }
   $t = [regex]::Replace($t, '(?s)^## \[사용자 직접 수정[^\n]*\n+', '')
-  $nn = '{0:D2}' -f ($n + 1)
-  Write-Utf8 (Join-Path $dir "문항v$nn-제작.md") ("## [사용자 직접 수정 — 문항 v$($n + 1)] 문항 v$n 을 사용자가 직접 고친 판 ($why)`n`n" + $t)
+  $n0 = '{0:D2}' -f $n
+  $same = ($raw -match '^\s*## \[사용자 직접 수정') -and -not (Test-Path -LiteralPath (Join-Path $dir "문항v$n0-풀이.md")) -and -not (Test-Path -LiteralPath (Join-Path $dir "문항v$n0-검토.md"))
+  $tn = $(if ($same) { $n } else { $n + 1 }); $nn = '{0:D2}' -f $tn
+  $hd = [regex]::Match($raw, '^\s*## \[사용자 직접 수정[^\n]*').Value
+  Write-Utf8 (Join-Path $dir "문항v$nn-제작.md") ($(if ($same) { $hd.Trim() } else { "## [사용자 직접 수정 — 문항 v$tn] 문항 v$n 을 사용자가 직접 고친 판 ($why)" }) + "`n`n" + $t)
   $oc = Get-ItemTotal $oldItems; $nc = Get-ItemTotal $items
   if ($items -and $nc -gt 0 -and $nc -ne $oc) { Write-Utf8 (Join-Path $dir '문항수_사용자.txt') "$nc"; Add-Log $dir "사용자가 문항 수를 ${oc}개 → ${nc}개로 바꿈 — 이후 문항 수 기준은 ${nc}개" }
-  return ($n + 1)
+  return $tn
 }
 # 승인된 지문(문항 단계의 기준)을 사용자 수정본으로 바꾼다
 function Set-ApprovedPassage([string]$dir, [string]$passage) {
@@ -229,6 +239,32 @@ function Set-ApprovedPassage([string]$dir, [string]$passage) {
   $x = Set-Section $raw '2' $passage; if ($x) { Write-Utf8 $af $x }
   $ff = Join-Path $dir '최종지문.md'; $fr = "$(Read-Shared $ff)"
   if ($fr) { $hd = @(($fr -replace "`r`n", "`n") -split "`n" | Where-Object { $_.StartsWith('#') }) -join "`n"; Write-Utf8 $ff ($hd + "`n# 사용자 직접 수정 반영`n`n" + $passage) }
+}
+# ── 검토 모드: 사용자가 가져온 지문·문항 세트(세트vNN.md)를 검토하고, 매 단계 사용자가 고를 수 있게 멈춘다 ──
+function Test-ReviewMode([string]$dir) { Test-Path -LiteralPath (Join-Path $dir '검토모드.txt') }
+function Get-SetVersions([string]$dir) {
+  $list = New-Object Collections.Generic.List[int]
+  foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '세트v*.md' -ErrorAction SilentlyContinue)) { $m = [regex]::Match($f.Name, '^세트v(\d+)\.md$'); if ($m.Success) { $list.Add([int]$m.Groups[1].Value) } }
+  $a = $list.ToArray(); [Array]::Sort($a); return , $a
+}
+function Get-SetPath([string]$dir, [int]$k, [string]$suffix) { Join-Path $dir ('세트v{0:D2}{1}.md' -f $k, $suffix) }
+function Test-SetReviewed([string]$dir, [int]$k) {
+  if (-not (Test-Path -LiteralPath (Get-SetPath $dir $k '-지문검토'))) { return $false }
+  $vp = Get-ViewParts "$(Read-Shared (Get-SetPath $dir $k ''))"
+  return (-not $vp.items.Trim()) -or (Test-Path -LiteralPath (Get-SetPath $dir $k '-문항검토'))
+}
+function Get-Proposal([string]$t) {
+  $m = [regex]::Match("$t", '(?s)===\s*수정 제안본 시작\s*===\s*\r?\n(.*?)\r?\n\s*===\s*수정 제안본 끝\s*===')
+  if ($m.Success) { return ($m.Groups[1].Value -replace '(?m)^```.*$', '').Trim() } else { return '' }
+}
+function Get-ReviewVerdict([string]$t) { if ($t -match '(?i)Status\W{0,8}APPROVE') { 'APPROVE' } elseif ($t -match '(?i)Status\W{0,8}REVISE') { 'REVISE' } else { '' } }
+# 검토 의견을 이전검토 폴더로 옮긴다(다시 검토할 때)
+function Move-SetReviews([string]$dir, [int]$k) {
+  $bk = Join-Path $dir '이전검토'; New-Item -ItemType Directory -Force $bk | Out-Null
+  foreach ($sfx in '-지문검토', '-문항검토', '-풀이') {
+    $f = Get-SetPath $dir $k $sfx
+    if (Test-Path -LiteralPath $f) { Move-Item -LiteralPath $f -Destination (Join-Path $bk ((Get-Date -Format 'MMdd-HHmmss_') + (Split-Path $f -Leaf))) -Force }
+  }
 }
 function Get-Versions([string]$dir, [string]$filter) {
   $list = New-Object Collections.Generic.List[int]
@@ -271,6 +307,7 @@ function Get-Jobs {
     $run = (Get-RunPid $d.FullName) -ne 0
     if ($run) { $status = '진행 중' }
     elseif (Test-Path -LiteralPath (Join-Path $d.FullName '최종_지문과문항.md')) { $status = $(if (Test-FinalStale $d.FullName) { '최종 검토 전' } else { '완료' }) }
+    elseif (Test-ReviewMode $d.FullName) { $ks = Get-SetVersions $d.FullName; $status = $(if ($ks.Count -and (Test-SetReviewed $d.FullName $ks[-1]) -and -not (Test-Path -LiteralPath (Join-Path $d.FullName 'AI수정요청.txt'))) { "검토 · 세트 v$($ks[-1]) 결정 대기" } else { '검토 모드 · 멈춤' }) }
     elseif (Test-Path -LiteralPath (Join-Path $d.FullName '최종지문.md')) { $status = '지문 승인' }
     elseif (Test-Path -LiteralPath (Join-Path $d.FullName '최종구조.md')) { $status = '구조 수용' }
     [void]$out.Add(@{ name = $d.Name; label = $label; status = $status })
@@ -282,6 +319,7 @@ function Format-Elapsed([string]$iso) {
   if ($el.TotalHours -ge 1) { return ('{0}시간 {1}분' -f [int][math]::Floor($el.TotalHours), $el.Minutes) }
   return ('{0}분 {1:D2}초' -f $el.Minutes, $el.Seconds)
 }
+function Or-Dash([string]$t) { if ($t) { $t } else { '판정 불명' } }
 function Pick([int[]]$vers, [int]$want) {
   if ($vers.Count -eq 0) { return 0 }
   if ($want -gt 0 -and $vers -contains $want) { return $want }
@@ -401,12 +439,59 @@ function Get-JobState([string]$dir, [int]$wantS, [int]$wantP, [int]$wantI) {
   elseif ($svs.Count -and -not (& $has ('구조v{0:D2}-검토.md' -f $svs[-1]))) { $resume = 1 }
   if ($final -and -not $frOk) { $resume = 7 }
 
+  # 검토 모드: 지문·문항 탭에 세트별 검토·AI 수정 결과를 보여 준다
+  $rm = Test-ReviewMode $dir; $decide = ''; $setV = 0; $rmInfo = $null
+  if ($rm) {
+    $ks = Get-SetVersions $dir; $setV = $(if ($ks.Count) { $ks[-1] } else { 0 })
+    $pvs = $ks; $ivs = $ks; $sLegacy = $false
+    $sd = '(검토 모드 — 사용자가 가져온 지문·문항을 검토하므로 구조 설계 단계가 없습니다)'; $sr = $sd; $sa = $sd
+    $pv = Pick $ks $wantP; $iv = Pick $ks $wantI
+    $none = { param($k) "(세트 v$k 은 사용자가 넣거나 직접 고친 판이라 AI 수정 기록이 없습니다)" }
+    if ($pv) {
+      $pw = "$(Read-Shared (Get-SetPath $dir $pv '-지문수정'))"; if (-not $pw) { $pw = & $none $pv }
+      $pr = "$(Read-Shared (Get-SetPath $dir $pv '-지문검토'))"
+      if (-not $pr) { $pr = $(if ($running -and $st.phase -eq '세트검토' -and $st.cur -eq "$pv") { "(세트 v$pv 지문 검토 중입니다… 문항 검토와 동시에 진행합니다)" } else { "(세트 v$pv 은 아직 지문 검토 전입니다)" }) }
+    }
+    if ($iv) {
+      $iw = "$(Read-Shared (Get-SetPath $dir $iv '-문항수정'))"; if (-not $iw) { $iw = & $none $iv }
+      $ir = "$(Read-Shared (Get-SetPath $dir $iv '-문항검토'))"; $solve = "$(Read-Shared (Get-SetPath $dir $iv '-풀이'))"
+      if (-not $ir) {
+        $hasI = (Get-ViewParts "$(Read-Shared (Get-SetPath $dir $iv ''))").items.Trim()
+        $ir = $(if (-not $hasI) { "(세트 v$iv 에는 문항이 없습니다)" } elseif ($running -and $st.phase -eq '세트검토' -and $st.cur -eq "$iv") { $(if ($solve) { "(세트 v$iv 문항 검토 중입니다…)" } else { "(세트 v$iv 블라인드 풀이 중입니다… 끝나면 문항 검토가 이어집니다)" }) } else { "(세트 v$iv 은 아직 문항 검토 전입니다)" })
+      }
+    }
+    $aiReq = Test-Path -LiteralPath (Join-Path $dir 'AI수정요청.txt')
+    $reviewed = $setV -and (Test-SetReviewed $dir $setV)
+    $rmInfo = @{ setV = $setV; reviewed = [bool]$reviewed; aiReq = $aiReq; pVerdict = ''; iVerdict = ''; hasItems = $false }
+    if ($setV) {
+      $rmInfo.pVerdict = Get-ReviewVerdict "$(Read-Shared (Get-SetPath $dir $setV '-지문검토'))"
+      $rmInfo.iVerdict = Get-ReviewVerdict "$(Read-Shared (Get-SetPath $dir $setV '-문항검토'))"
+      $rmInfo.hasItems = [bool](Get-ViewParts "$(Read-Shared (Get-SetPath $dir $setV ''))").items.Trim()
+    }
+    if ($final -and -not $frOk -and -not $running -and -not $frs.Count -and -not (Test-Path -LiteralPath (Join-Path $dir 'EDIT_PAUSED'))) {
+      $text = '최종본으로 확정함 — [최종 검토 요청]을 누르면 구조·지문·문항 기준과 오타·비문을 한 번에 점검합니다. 바로 한글 파일로 추출해도 됩니다.'
+    }
+    if (-not $final) {
+      $resume = $(if ($aiReq -and $reviewed) { 2 } else { 3 })
+      if (-not $running -and -not (Test-Path -LiteralPath (Join-Path $dir 'EDIT_PAUSED'))) {
+        if ($reviewed -and -not $aiReq) {
+          $decide = 'reviewed'; $kind = 'decide'
+          $text = "세트 v$setV 검토 완료 — 지문 $(Or-Dash $rmInfo.pVerdict)$(if ($rmInfo.hasItems) { " · 문항 $(Or-Dash $rmInfo.iVerdict)" }). 피드백을 보고 [직접 수정] · [AI에게 수정 맡기기] · [이대로 확정] 중에서 고르세요."
+        } elseif (-not $reviewed -and $st.phase -ne '준비' -and $st.phase -notlike '*수정' -and $kind -ne 'warn') {
+          $decide = 'unreviewed'; $kind = 'decide'
+          $text = "세트 v$setV 은 아직 검토 전입니다. [검토 시작]을 누르거나 [이대로 확정]할 수 있습니다." + $(if ($st.phase -eq '종료' -and $st.cur -like '오류*') { " (직전 오류: $($st.cur))" } else { '' })
+        }
+      }
+    }
+  }
+
   return @{
     job = (Split-Path $dir -Leaf); running = $running; stopRequested = $stopReq; resume = $resume
     phase = $st.phase; cur = $st.cur; statusKind = $kind; statusText = $text
     elapsed = $(if ($running -and $st.since) { Format-Elapsed $st.since } else { '' })
     svs = $svs; pvs = $pvs; ivs = $ivs; sv = $sv; pv = $pv; iv = $iv; sApproved = $sOk; sLegacy = $sLegacy; pApproved = $pOk; final = $final; frOk = $frOk; frs = $frs; fr = $fr; userEdits = $ue
     editStage = (Get-EditStage $dir); editPaused = (Test-Path -LiteralPath (Join-Path $dir 'EDIT_PAUSED'))
+    reviewMode = $rm; decide = $decide; rm = $rmInfo
     view = "$view"; sd = $sd; sr = $sr; sa = $sa; pw = $pw; pr = $pr; iw = $iw; ir = $ir; solve = $solve
     canExport = ($final -or (Test-Path -LiteralPath (Join-Path $dir '지문과문항.md'))); exp = (Get-ExportState $dir)
     log = "$(Read-Shared (Join-Path $dir '진행기록.log'))"
@@ -530,7 +615,7 @@ function Invoke-Api($ctx) {
   if ($req.HttpMethod -eq 'GET') {
     $q = Get-Query $req
     switch ($path) {
-      '/api/hello' { Send-Json $ctx @{ ok = $true; app = 'dokseo' }; return }
+      '/api/hello' { Send-Json $ctx @{ ok = $true; app = 'dokseo'; pid = $PID; code = "$codeStamp"; review = $true }; return }
       '/api/state' {
         $name = "$($q['job'])"
         if ($name -eq '__latest__') { $l = @(Get-ChildItem -LiteralPath $results -Directory | Sort-Object Name | Select-Object -Last 1); $name = $(if ($l.Count) { $l[0].Name } else { '' }) }
@@ -575,15 +660,23 @@ function Invoke-Api($ctx) {
   switch ($path) {
     '/api/start' {
       $topic = "$($b.topic)".Trim()
-      if (-not $topic) { Send-Json $ctx @{ error = '① 소재를 먼저 입력해 주세요.' } 400; return }
-      $first = ($topic -split "`r?`n")[0]
+      $setP = $(if ($b.set) { Get-Norm $b.set.passage } else { '' })
+      if (-not $topic -and -not $setP) { Send-Json $ctx @{ error = '① 소재를 먼저 입력해 주세요. (검토할 지문·문항을 넣었다면 소재 없이 시작할 수 있습니다)' } 400; return }
+      $first = $(if ($topic) { ($topic -split "`r?`n")[0] } else { '검토_' + (($setP -split "`n" | Where-Object { $_.Trim() -and $_.Trim() -notmatch '^[\(\[]\s*[가-힣]\s*[\)\]]$' } | Select-Object -First 1) -replace '[㉠-㉻ⓐ-ⓩⒶ-Ⓩ<>\[\]/]', '') })
       $slug = ($first -replace '[\\/:*?"<>|\t]', ' ').Trim()
       if ($slug.Length -gt 24) { $slug = $slug.Substring(0, 24).Trim() }
       $dir = Join-Path $results ((Get-Date -Format 'yyyyMMdd-HHmmss') + '_' + $slug)
       New-Item -ItemType Directory -Force $dir | Out-Null
       Save-Inputs $dir $b
+      if ($setP) {
+        $si = Get-Norm $b.set.items; $sa = ("$($b.set.answers)").Trim()
+        Write-Utf8 (Join-Path $dir '검토모드.txt') "사용자가 가져온 지문·문항을 검토하는 작업 ($(Get-Date -Format 'yyyy-MM-dd HH:mm'))"
+        $t = Join-ViewParts '□ 세트 v1 — 사용자가 넣은 지문·문항' $setP $si $sa
+        Write-Utf8 (Get-SetPath $dir 1 '') $t; Write-Utf8 (Join-Path $dir '지문과문항.md') $t
+        Add-Log $dir "검토 모드로 시작 — 사용자가 넣은 지문$(if ($si) { "·문항 $(Get-ItemTotal $si)개" })를 세트 v1로 저장"
+      }
       Start-Loop $dir $false $b
-      Send-Json $ctx @{ ok = $true; job = (Split-Path $dir -Leaf) }; return
+      Send-Json $ctx @{ ok = $true; job = (Split-Path $dir -Leaf); review = [bool]$setP }; return
     }
     '/api/continue' {
       $dir = Resolve-Job "$($b.job)"
@@ -595,10 +688,20 @@ function Invoke-Api($ctx) {
       if ($reqChanged -and $passageApproved -and -not "$($b.reopen)") {
         Send-Json $ctx @{ choose = "지문은 이미 승인되어 문항 단계에 있습니다. 바뀐 필수 요구 사항을 어디에 적용할까요?`n`n• 문항만 수정: 승인된 지문은 그대로 두고 문항을 다시 검토·수정합니다.`n• 지문부터 다시: 지문 승인을 풀고, 지문 검토자가 최근 지문을 이 요구 사항으로 다시 검토해 수정합니다. 지문이 다시 승인되면 문항을 새 지문에 맞게 다시 만듭니다(지금 문항은 참고로 넘기고, 파일은 작업 폴더의 ‘되돌림_…’ 폴더에 보관)." }; return
       }
+      if ((Test-ReviewMode $dir) -and -not (Test-Path -LiteralPath (Join-Path $dir '최종_지문과문항.md')) -and -not $reqChanged) {
+        $ks = Get-SetVersions $dir
+        if ($ks.Count -and (Test-SetReviewed $dir $ks[-1]) -and -not (Test-Path -LiteralPath (Join-Path $dir 'AI수정요청.txt'))) {
+          Send-Json $ctx @{ decide = "세트 v$($ks[-1]) 검토가 끝났습니다. 다음에 할 일을 고르세요.`n`n• 직접 수정: 피드백과 수정 제안본을 보며 내가 고칩니다. 저장하면 다시 검토합니다.`n• AI에게 수정 맡기기: 지문 제작자·문항 제작자가 피드백대로 고친 세트 v$($ks[-1] + 1)을 만들고, 다시 검토한 뒤 멈춥니다.`n• 이대로 확정: 세트 v$($ks[-1])을 최종본으로 정합니다(이후 자유 수정·최종 검토 가능)." }; return
+        }
+      }
       $force = [bool]$b.force
       if ("$($b.reopen)" -eq 'passage' -and $passageApproved) { Reopen-Passage $dir; $force = $true }
       elseif ("$($b.reopen)" -eq 'items') { $force = $true }
       $ep = Join-Path $dir 'EDIT_PAUSED'; if (Test-Path -LiteralPath $ep) { Remove-Item -LiteralPath $ep -Force }
+      if ((Test-ReviewMode $dir) -and (Test-Path -LiteralPath (Join-Path $dir '최종_지문과문항.md')) -and -not (Test-FinalStale $dir)) {
+        if (-not $force) { Send-Json $ctx @{ confirm = '검토 모드에서 확정한 최종본입니다. 최종 검토를 한 번 더 할까요? (바뀐 필수 요구 사항이 있으면 함께 반영해 점검합니다)' }; return }
+        $rf = Join-Path $dir '최종검토_기준.txt'; if (Test-Path -LiteralPath $rf) { Remove-Item -LiteralPath $rf -Force }
+      }
       if ((Test-Path -LiteralPath (Join-Path $dir '최종_지문과문항.md')) -and -not $force -and -not (Test-FinalStale $dir)) {
         $msg = if ($reqChanged) { '이 작업은 지문과 문항이 모두 최종 승인되었습니다. 바뀐 필수 요구 사항으로 문항을 다시 검토·수정할까요? (승인된 지문은 고치지 않습니다)' } else { '이 작업은 지문과 문항이 모두 최종 승인되었습니다. 문항을 한 번 더 다듬을까요?' }
         Send-Json $ctx @{ confirm = $msg }; return
@@ -623,6 +726,16 @@ function Invoke-Api($ctx) {
       $o = @{ ok = $true; stage = $stage; paused = $paused; passage = ''; items = ''; answers = ''; src = '' }
       if ($stage -eq 'passage') {
         $lv = Get-LatestFile $dir 'v*-집필.md'; $o.passage = Get-Section "$(Read-Shared $lv.FullName)" '2'; $o.src = "지문 $(($lv.BaseName -split '-')[0])"
+      } elseif ($stage -eq 'set') {
+        $k = (Get-SetVersions $dir)[-1]
+        $vp = Get-ViewParts "$(Read-Shared (Get-SetPath $dir $k ''))"
+        $o.passage = $vp.passage; $o.items = $vp.items; $o.answers = $vp.answers; $o.src = "세트 v$k"
+        $pp = Get-Proposal "$(Read-Shared (Get-SetPath $dir $k '-지문검토'))"
+        $ip = Get-Proposal "$(Read-Shared (Get-SetPath $dir $k '-문항검토'))"
+        $o.proposalP = $(if ($pp) { (Get-ViewParts "[지문]`n$pp").passage } else { '' })
+        if ($ip) { $x = Get-ViewParts "[문항]`n$ip"; $o.proposalI = $x.items; $o.proposalA = $x.answers } else { $o.proposalI = ''; $o.proposalA = '' }
+        $o.reviewed = [bool](Test-SetReviewed $dir $k)
+        $o.reviewP = "$(Read-Shared (Get-SetPath $dir $k '-지문검토'))"; $o.reviewI = "$(Read-Shared (Get-SetPath $dir $k '-문항검토'))"
       } elseif ($stage -eq 'items') {
         $vp = Get-ViewParts "$(Read-Shared (Join-Path $dir '지문과문항.md'))"
         $o.passage = $(if ($vp.passage) { $vp.passage } else { Get-Section "$(Read-Shared (Join-Path $dir '최종지문_원본.md'))" '2' })
@@ -631,6 +744,7 @@ function Invoke-Api($ctx) {
       } else {
         $vp = Get-ViewParts "$(Read-Shared (Join-Path $dir '최종_지문과문항.md'))"
         $o.passage = $vp.passage; $o.items = $vp.items; $o.answers = $vp.answers; $o.src = '최종본'
+        $lf = Get-LatestFile $dir '최종검토v*.md'; $o.reviewF = $(if ($lf) { "$(Read-Shared $lf.FullName)" } else { '' })
       }
       Send-Json $ctx $o; return
     }
@@ -643,16 +757,36 @@ function Invoke-Api($ctx) {
       $np = Get-Norm $b.passage; $ni = Get-Norm $b.items; $na = ("$($b.answers)").Trim()
       if (-not $np) { Send-Json $ctx @{ error = '지문이 비어 있습니다.' } 400; return }
       $changed = $false; $msg = ''
-      if ($stage -eq 'passage') {
+      if ($stage -eq 'set') {
+        $k = (Get-SetVersions $dir)[-1]
+        $vp = Get-ViewParts "$(Read-Shared (Get-SetPath $dir $k ''))"
+        $pc = Add-UserEdit $dir "지문 직접 수정 (검토 모드 · 세트 v$k)" $vp.passage $np $false
+        $ic = Add-UserEdit $dir "문항 직접 수정 (검토 모드 · 세트 v$k)" $vp.items $ni $true
+        $ac = $na -ne $vp.answers
+        if ($ac) { [IO.File]::AppendAllText((Join-Path $dir '사용자수정.md'), "## [$(Get-Date -Format 'MM-dd HH:mm')] 정답 직접 수정 (검토 모드 · 세트 v$k)`n- 고치기 전: $($vp.answers)`n- 고친 뒤: $na`n`n", $utf8) }
+        if ($pc -or $ic -or $ac) {
+          $changed = $true
+          # 아직 검토 전인 세트는 그 자리에 덮어쓰고, 검토가 끝난 세트는 새 판으로 남긴다
+          $nk = $(if (Test-Path -LiteralPath (Get-SetPath $dir $k '-지문검토')) { $k + 1 } else { $k })
+          $t = Join-ViewParts "□ 세트 v$nk — 사용자 직접 수정$(if ($nk -gt $k) { " (세트 v$k 을 고친 판)" })" $np $ni $na
+          Write-Utf8 (Get-SetPath $dir $nk '') $t; Write-Utf8 (Join-Path $dir '지문과문항.md') $t
+          Add-Log $dir "사용자가 세트를 직접 고침 → 세트 v$nk ($(@($(if ($pc) { '지문' }), $(if ($ic -or $ac) { '문항' }) | Where-Object { $_ }) -join '·'))"
+          $msg = "세트 v$nk 로 저장했습니다."
+        }
+        $ai = Join-Path $dir 'AI수정요청.txt'; if ($changed -and (Test-Path -LiteralPath $ai)) { Remove-Item -LiteralPath $ai -Force; Add-Log $dir 'AI 수정 요청을 거둠 (사용자가 직접 고침)' }
+      } elseif ($stage -eq 'passage') {
         $lv = Get-LatestFile $dir 'v*-집필.md'; $raw = "$(Read-Shared $lv.FullName)"
         $n = [int]([regex]::Match($lv.Name, '\d+').Value)
         if (Add-UserEdit $dir "지문 직접 수정 (지문 단계 · v$n → v$($n + 1))" (Get-Section $raw '2') $np $false) {
           $x = Set-Section $raw '2' $np; if (-not $x) { $x = $raw + "`n`n### 2. 지문 본문`n$np`n" }
-          $x = [regex]::Replace($x, '(?s)^## \[사용자 직접 수정[^\n]*\n+', '')
-          Write-Utf8 (Join-Path $dir ('v{0:D2}-집필.md' -f ($n + 1))) ("## [사용자 직접 수정 — v$($n + 1)] 지문 v$n 을 사용자가 직접 고친 판`n`n" + $x)
-          Write-Utf8 (Join-Path $dir '지문과문항.md') (Join-ViewParts "□ 작업 중 — 지문 v$($n + 1) (사용자 직접 수정, 검토 전)" $np '' '')
-          Add-Log $dir "사용자가 지문을 직접 고침 → 지문 v$($n + 1) (다음 검토는 고친 내용까지 포함)"
-          $changed = $true; $msg = "지문 v$($n + 1)로 저장했습니다."
+          $same = ($raw -match '^\s*## \[사용자 직접 수정') -and -not (Test-Path -LiteralPath (Join-Path $dir ('v{0:D2}-검토.md' -f $n)))
+          $tn = $(if ($same) { $n } else { $n + 1 })
+          $hd = $(if ($same) { [regex]::Match($raw, '^\s*## \[사용자 직접 수정[^\n]*').Value.Trim() } else { "## [사용자 직접 수정 — v$tn] 지문 v$n 을 사용자가 직접 고친 판" })
+          $x = [regex]::Replace($x, '(?s)^\s*## \[사용자 직접 수정[^\n]*\n+', '')
+          Write-Utf8 (Join-Path $dir ('v{0:D2}-집필.md' -f $tn)) ("$hd`n`n" + $x)
+          Write-Utf8 (Join-Path $dir '지문과문항.md') (Join-ViewParts "□ 작업 중 — 지문 v$tn (사용자 직접 수정, 검토 전)" $np '' '')
+          Add-Log $dir "사용자가 지문을 직접 고침 → 지문 v$tn (다음 검토는 고친 내용까지 포함)"
+          $changed = $true; $msg = "지문 v$tn 로 저장했습니다."
         }
       } else {
         $isFinal = $stage -eq 'final'
@@ -689,7 +823,7 @@ function Invoke-Api($ctx) {
       if ($wasPaused) { Remove-Item -LiteralPath $ep -Force }
       $go = [bool]$b.review -or $wasPaused
       if ($stage -eq 'final' -and [bool]$b.review -and -not $changed -and -not (Test-FinalStale $dir)) { $rf = Join-Path $dir '최종검토_기준.txt'; if (Test-Path -LiteralPath $rf) { Remove-Item -LiteralPath $rf -Force } }
-      if ($go) { Start-Loop $dir $true $b; $msg += $(if ($stage -eq 'final') { ' 최종 검토를 시작합니다.' } else { ' 고친 내용까지 포함해 검토를 이어 갑니다.' }) }
+      if ($go) { Start-Loop $dir $true $b; $msg += $(if ($stage -eq 'final') { ' 최종 검토를 시작합니다.' } elseif ($stage -eq 'set') { ' 고친 세트를 지문 검토·문항 검토로 다시 검토합니다.' } else { ' 고친 내용까지 포함해 검토를 이어 갑니다.' }) }
       elseif (-not $changed) { $msg = '바뀐 내용이 없습니다.' }
       Send-Json $ctx @{ ok = $true; changed = $changed; started = $go; msg = $msg.Trim() }; return
     }
@@ -703,6 +837,39 @@ function Invoke-Api($ctx) {
         Start-Loop $dir $true $b; $resumed = $true
       }
       Send-Json $ctx @{ ok = $true; resumed = $resumed }; return
+    }
+    '/api/review/decide' {
+      $dir = Resolve-Job "$($b.job)"
+      if (-not $dir -or -not (Test-ReviewMode $dir)) { Send-Json $ctx @{ error = '검토 모드 작업이 아닙니다.' } 400; return }
+      if ((Get-RunPid $dir) -ne 0) { Send-Json $ctx @{ error = '작업이 진행 중입니다.' } 400; return }
+      if (Test-Path -LiteralPath (Join-Path $dir '최종_지문과문항.md')) { Send-Json $ctx @{ error = '이미 최종본으로 확정했습니다. 최종본은 [직접 수정]·[최종 검토 요청]으로 다룹니다.' } 400; return }
+      $ks = Get-SetVersions $dir; if (-not $ks.Count) { Send-Json $ctx @{ error = '세트가 없습니다.' } 400; return }
+      $k = $ks[-1]; $act = "$($b.action)"
+      $ep = Join-Path $dir 'EDIT_PAUSED'; if (Test-Path -LiteralPath $ep) { Remove-Item -LiteralPath $ep -Force }
+      Save-Requirement $dir $b
+      switch ($act) {
+        'ai' {
+          if (-not (Test-SetReviewed $dir $k)) { Send-Json $ctx @{ error = "세트 v$k 은 아직 검토 전입니다. 먼저 검토해야 AI가 피드백대로 고칠 수 있습니다." } 400; return }
+          Write-Utf8 (Join-Path $dir 'AI수정요청.txt') "세트 v$k 피드백으로 수정 ($(Get-Date -Format 'MM-dd HH:mm'))"
+          Add-Log $dir "사용자가 AI 수정을 고름 — 세트 v$k 피드백으로 지문 제작자·문항 제작자가 고친 세트 v$($k + 1)을 만든 뒤 다시 검토"
+          Start-Loop $dir $true $b
+          Send-Json $ctx @{ ok = $true; started = $true; msg = "AI가 세트 v$k 피드백대로 고친 세트 v$($k + 1)을 만듭니다. 고친 뒤 다시 검토하고 멈춥니다." }; return
+        }
+        'review' {
+          if (Test-SetReviewed $dir $k) { Move-SetReviews $dir $k; Add-Log $dir "세트 v$k 을 다시 검토함 (이전 검토는 이전검토 폴더에 보관)" }
+          Start-Loop $dir $true $b
+          Send-Json $ctx @{ ok = $true; started = $true; msg = "세트 v$k 검토를 시작합니다 (지문 검토 ‖ 문항 검토 동시 진행)." }; return
+        }
+        'finalize' {
+          $vp = Get-ViewParts "$(Read-Shared (Get-SetPath $dir $k ''))"
+          $t = Join-ViewParts "■ 최종본 — 세트 v$k 확정 (검토 모드)" $vp.passage $vp.items $vp.answers
+          Write-Utf8 (Join-Path $dir '최종_지문과문항.md') $t; Write-Utf8 (Join-Path $dir '지문과문항.md') $t
+          $ai = Join-Path $dir 'AI수정요청.txt'; if (Test-Path -LiteralPath $ai) { Remove-Item -LiteralPath $ai -Force }
+          Add-Log $dir "사용자가 세트 v$k 을 최종본으로 확정 — 이후 자유 수정·최종 검토 가능"
+          Send-Json $ctx @{ ok = $true; started = $false; msg = "세트 v$k 을 최종본으로 확정했습니다. 필요하면 [최종 검토 요청]으로 구조·지문·문항·형식을 한 번에 점검할 수 있습니다." }; return
+        }
+      }
+      Send-Json $ctx @{ error = '알 수 없는 선택입니다.' } 400; return
     }
     '/api/final-review' {
       $dir = Resolve-Job "$($b.job)"
@@ -808,15 +975,36 @@ $listener.Prefixes.Add("http://localhost:$Port/")
 $listener.Start()
 $lastHit = Get-Date
 $task = $null
+# 코드 바뀜 감시: 3초마다 server.ps1 수정 시각을 보고, 바뀐 뒤 3초 넘게 그대로이며 문법 오류가 없으면 다시 뜬다
+$restart = $false; $nextCheck = Get-Date; $seenStamp = $codeStamp; $seenAt = Get-Date
+function Test-CodeChanged {
+  $now = Get-Date
+  if ($now -lt $script:nextCheck) { return $false }
+  $script:nextCheck = $now.AddSeconds(3)
+  try { $t = (Get-Item -LiteralPath $selfPath).LastWriteTimeUtc.Ticks } catch { return $false }
+  if ($t -eq $codeStamp) { return $false }
+  if ($t -ne $script:seenStamp) { $script:seenStamp = $t; $script:seenAt = $now; return $false }
+  if (($now - $script:seenAt).TotalSeconds -lt 3) { return $false }
+  $errs = $null; $tok = $null
+  [void][Management.Automation.Language.Parser]::ParseFile($selfPath, [ref]$tok, [ref]$errs)
+  if ($errs -and $errs.Count) { $script:codeStamp = $t; return $false }   # 문법 오류면 옛 코드로 계속(다음 수정 때 다시 봄)
+  return $true
+}
 try {
   while ($true) {
     if (-not $task) { $task = $listener.GetContextAsync() }
     if (-not $task.Wait(1000)) {
       if (((Get-Date) - $lastHit).TotalMinutes -ge $IdleMinutes) { break }
+      if (Test-CodeChanged) { $restart = $true; break }
       continue
     }
     $ctx = $task.Result; $task = $null; $lastHit = Get-Date
     try { Invoke-Request $ctx }
     catch { Send-Json $ctx @{ error = "서버 오류: $($_.Exception.Message)" } 500 }
+    if (Test-CodeChanged) { $restart = $true; break }
   }
 } finally { $listener.Stop(); $listener.Close() }
+if ($restart) {
+  $a = '-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "{0}" -Port {1} -IdleMinutes {2}' -f $selfPath, $Port, $IdleMinutes
+  Start-Process -FilePath powershell.exe -ArgumentList $a -WindowStyle Hidden
+}
