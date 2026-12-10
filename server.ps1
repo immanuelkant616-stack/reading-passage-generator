@@ -29,6 +29,8 @@ $phaseText = @{
   '세트검토' = '검토 모드 · 세트 v{0} 지문 검토 ‖ 문항 검토(블라인드 풀이 → 검토) 동시 진행 중'
   'AI지문수정' = '검토 모드 · AI가 피드백대로 지문 수정 중 → 세트 v{0}'
   'AI문항수정' = '검토 모드 · AI가 피드백대로 문항 수정 중 → 세트 v{0}'
+  '해설작성' = '5단계 · 해설 v{0} 작성 중 (지문 해설·문단별 핵심·선지별 정답/오답 해설)'
+  '해설검토' = '5단계 · 해설 v{0} 검토 중 (선지별 근거·판정 대조)'
 }
 
 # 화면에서 고칠 수 있는 지침 파일. must: 프로그램이 읽는 글귀(지우면 경고)
@@ -41,6 +43,8 @@ $guides = [ordered]@{
   ir = @{ file = '문항검토자.md'; title = '문항 검토 지침'; must = @('Status') }
   solve = @{ file = '문항풀이자.md'; title = '블라인드 풀이 지침'; must = @() }
   fr = @{ file = '최종검토자.md'; title = '최종 검토 지침 (구조·지문·문항·형식 총점검)'; must = @('Status', '### 6.', '[지문]', '[문항]') }
+  hw = @{ file = '해설작성자.md'; title = '해설 작성 지침 (회사 해설지 문체·구성)'; must = @('### 2.', '【분야】', '【세트 제목】', '【지문 해설】', '【문단별 핵심】', '【문항', '【출제 의도】', '【정답 해설】', '【오답 해설】') }
+  hr = @{ file = '해설검토자.md'; title = '해설 검토 지침'; must = @('Status', 'Must-Fix') }
 }
 $guideBackup = Join-Path $root '지침백업'
 $guideDefault = Join-Path $guideBackup '기본'
@@ -140,13 +144,14 @@ function Start-Export([string]$dir, $b) {
   $cover = ("$($b.cover)" -replace '["\r\n]', ' ').Trim()
   $out = Join-Path $dir '파일추출'
   if (-not (Test-Path -LiteralPath $out)) { New-Item -ItemType Directory -Force $out | Out-Null }
-  Write-Utf8 (Join-Path $out '상태.json') ((@{ state = 'running'; step = '시작하는 중'; pid = 0; at = (Get-Date -Format 's') } | ConvertTo-Json -Compress))
-  $list = @((Join-Path $root '파일추출.py'), '--job', $dir, '--start', "$start", '--gap', "$gap")
+  $kind = $(if ("$($b.kind)" -eq 'hs') { 'hs' } else { 'q' })
+  Write-Utf8 (Join-Path $out '상태.json') ((@{ state = 'running'; step = '시작하는 중'; pid = 0; kind = $kind; at = (Get-Date -Format 's') } | ConvertTo-Json -Compress))
+  $list = @((Join-Path $root '파일추출.py'), '--job', $dir, '--start', "$start", '--gap', "$gap", '--kind', $kind)
   if ($cover) { $list += @('--cover', $cover) }
   $psi = New-Object Diagnostics.ProcessStartInfo $py.Exe, ($py.Pre + ' ' + (Format-PyArgs $list))
   $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
   [void][Diagnostics.Process]::Start($psi)
-  Add-Log $dir "한글 파일 추출 시작 (OMEGA 독서 문제지 양식, $start 번부터)"
+  Add-Log $dir "한글 파일 추출 시작 ($(if ($kind -eq 'hs') { 'OMEGA 국어 해설지 양식' } else { 'OMEGA 독서 문제지 양식' }), $start 번부터)"
 }
 function Add-Log([string]$dir, [string]$msg) { [IO.File]::AppendAllText((Join-Path $dir '진행기록.log'), "[$(Get-Date -Format 'HH:mm:ss')] $msg`r`n", $utf8) }
 # ── 사용자 직접 수정 · 최종 검토 도우미 ──────────────────────
@@ -159,6 +164,12 @@ function Get-TextHash([string]$t) {
 function Test-FinalStale([string]$dir) {
   $f = Read-Shared (Join-Path $dir '최종_지문과문항.md'); if (-not $f) { return $false }
   return (Get-TextHash $f) -ne "$(Read-Shared (Join-Path $dir '최종검토_기준.txt'))".Trim()
+}
+# 최종 검토까지 끝났는데 해설이 없거나, 해설을 쓴 뒤 최종본이 바뀌었는가
+function Test-HsStale([string]$dir) {
+  $f = Read-Shared (Join-Path $dir '최종_지문과문항.md'); if (-not $f) { return $false }
+  if (Test-FinalStale $dir) { return $false }
+  return (Get-TextHash $f) -ne "$(Read-Shared (Join-Path $dir '해설_기준.txt'))".Trim()
 }
 # 지문과문항.md 모양(머리 / [지문] / [문항] / [정답]) 나누기·합치기
 function Get-ViewParts([string]$t) {
@@ -306,7 +317,7 @@ function Get-Jobs {
     $status = '멈춤'
     $run = (Get-RunPid $d.FullName) -ne 0
     if ($run) { $status = '진행 중' }
-    elseif (Test-Path -LiteralPath (Join-Path $d.FullName '최종_지문과문항.md')) { $status = $(if (Test-FinalStale $d.FullName) { '최종 검토 전' } else { '완료' }) }
+    elseif (Test-Path -LiteralPath (Join-Path $d.FullName '최종_지문과문항.md')) { $status = $(if (Test-FinalStale $d.FullName) { '최종 검토 전' } elseif (Test-HsStale $d.FullName) { '해설 전' } else { '완료' }) }
     elseif (Test-ReviewMode $d.FullName) { $ks = Get-SetVersions $d.FullName; $status = $(if ($ks.Count -and (Test-SetReviewed $d.FullName $ks[-1]) -and -not (Test-Path -LiteralPath (Join-Path $d.FullName 'AI수정요청.txt'))) { "검토 · 세트 v$($ks[-1]) 결정 대기" } else { '검토 모드 · 멈춤' }) }
     elseif (Test-Path -LiteralPath (Join-Path $d.FullName '최종지문.md')) { $status = '지문 승인' }
     elseif (Test-Path -LiteralPath (Join-Path $d.FullName '최종구조.md')) { $status = '구조 수용' }
@@ -327,7 +338,7 @@ function Pick([int[]]$vers, [int]$want) {
 }
 
 # ── 작업 상태 한 번에 모으기 ─────────────────────────────────
-function Get-JobState([string]$dir, [int]$wantS, [int]$wantP, [int]$wantI) {
+function Get-JobState([string]$dir, [int]$wantS, [int]$wantP, [int]$wantI, [int]$wantH = 0) {
   $st = Get-State $dir
   $runPid = Get-RunPid $dir
   $running = $runPid -ne 0
@@ -350,14 +361,33 @@ function Get-JobState([string]$dir, [int]$wantS, [int]$wantP, [int]$wantI) {
   } elseif ($st.phase -eq '준비') { $kind = $(if ($running) { 'run' } else { 'warn' }); $text = $(if ($running) { '준비 중…' } else { '멈춤 — 시작 직후 끊겼습니다. [이어서 하기]로 계속할 수 있습니다.' }) }
   elseif ($st.phase -eq '종료') { $kind = 'stop'; $text = "멈춤 — $($st.cur)" }
   $frOk = $final -and -not (Test-FinalStale $dir)
+  $hsPend = $frOk -and (Test-HsStale $dir)
   if ($final -and -not $running) {
-    if ($frOk) { $kind = 'done' }
+    if ($frOk -and -not $hsPend) { $kind = 'done' }
+    elseif ($hsPend -and (Test-Path -LiteralPath (Join-Path $dir 'EDIT_PAUSED'))) { $kind = 'warn'; $text = '일시 정지 — 해설 직접 수정 중입니다.' }
+    elseif ($hsPend) {
+      $kind = 'warn'
+      $text = $(if ($st.phase -eq '종료' -and $st.cur -match '해설|오류|정지') { "해설 전 — $($st.cur)" } elseif (Test-Path -LiteralPath (Join-Path $dir '최종_해설.md')) { '해설 다시 쓸 차례 — 해설을 쓴 뒤 최종본이 바뀌었습니다. [이어서 하기]를 누르면 바뀐 곳에 맞춰 해설을 고치고 검토합니다.' } else { '해설 전 — 최종 검토까지 끝났습니다. [이어서 하기]를 누르면 해설 작성·검토(5단계)를 합니다.' })
+    }
     elseif (Test-Path -LiteralPath (Join-Path $dir 'EDIT_PAUSED')) { $kind = 'warn'; $text = '일시 정지 — 직접 수정 중입니다. 저장하면 최종 검토를 이어서 합니다.' }
     else { $kind = 'warn'; $text = '최종 검토 전 — 최종본이 바뀌었습니다. [최종 검토 요청] 또는 [이어서 하기]를 누르면 최종 검토만 다시 합니다.' }
   } elseif (-not $running -and (Test-Path -LiteralPath (Join-Path $dir 'EDIT_PAUSED'))) { $kind = 'warn'; $text = '일시 정지 — 직접 수정 중입니다. 저장하면 고친 내용까지 포함해 검토를 이어서 합니다.' }
   $frs = Get-Versions $dir '최종검토v*.md'
   $fr = $(if ($frs.Count) { "$(Read-Shared (Join-Path $dir ('최종검토v{0:D2}.md' -f $frs[-1])))" } elseif ($running -and $st.phase -eq '최종검토') { '(최종 검토 중입니다… 구조·지문·문항 기준을 모두 다시 적용하고, 오타·비문까지 살핍니다)' } else { '(문항이 승인되면 최종 검토가 이어집니다)' })
   $ue = "$(Read-Shared (Join-Path $dir '사용자수정.md'))"
+  # 5단계 해설 작성·검토
+  $hvs = Get-Versions $dir '해설v*-작성.md'
+  $hv = Pick $hvs $wantH; $hw = ''; $hr = ''
+  $hsOk = $frOk -and -not $hsPend -and (Test-Path -LiteralPath (Join-Path $dir '최종_해설.md'))
+  if ($hv) {
+    $nn = '{0:D2}' -f $hv
+    $hw = "$(Read-Shared (Join-Path $dir "해설v$nn-작성.md"))"
+    $hr = "$(Read-Shared (Join-Path $dir "해설v$nn-검토.md"))"
+    if (-not $hr) { $hr = $(if ($running -and $st.phase -eq '해설검토' -and $st.cur -eq "$hv") { "(해설 v$hv 검토 중입니다… 선지마다 직접 풀어 보고 해설의 인용·판정과 대조합니다)" } else { "(해설 v$hv 은 아직 검토 전입니다)" }) }
+  } else {
+    $hw = $(if ($running -and $st.phase -eq '해설작성') { '(해설 v1을 쓰는 중입니다… 지문 해설 → 문단별 핵심 → 문항별 출제 의도·정답/오답 해설 순서로 씁니다)' } elseif ($frOk) { '(아직 해설이 없습니다. [이어서 하기]를 누르면 해설 작성·검토를 합니다)' } else { '(최종 검토가 끝나면 해설 작성이 이어집니다)' })
+    $hr = '(아직 해설 검토 의견이 없습니다)'
+  }
 
   # 정리본(지문과 문항만)
   $view = Read-Shared (Join-Path $dir '지문과문항.md')
@@ -438,6 +468,7 @@ function Get-JobState([string]$dir, [int]$wantS, [int]$wantP, [int]$wantI) {
   elseif ($sOk) { $resume = 2 }
   elseif ($svs.Count -and -not (& $has ('구조v{0:D2}-검토.md' -f $svs[-1]))) { $resume = 1 }
   if ($final -and -not $frOk) { $resume = 7 }
+  elseif ($hsPend) { $resume = 8; if ($hvs.Count -and -not (& $has ('해설v{0:D2}-검토.md' -f $hvs[-1]))) { $resume = 9 } }
 
   # 검토 모드: 지문·문항 탭에 세트별 검토·AI 수정 결과를 보여 준다
   $rm = Test-ReviewMode $dir; $decide = ''; $setV = 0; $rmInfo = $null
@@ -490,6 +521,7 @@ function Get-JobState([string]$dir, [int]$wantS, [int]$wantP, [int]$wantI) {
     phase = $st.phase; cur = $st.cur; statusKind = $kind; statusText = $text
     elapsed = $(if ($running -and $st.since) { Format-Elapsed $st.since } else { '' })
     svs = $svs; pvs = $pvs; ivs = $ivs; sv = $sv; pv = $pv; iv = $iv; sApproved = $sOk; sLegacy = $sLegacy; pApproved = $pOk; final = $final; frOk = $frOk; frs = $frs; fr = $fr; userEdits = $ue
+    hvs = $hvs; hv = $hv; hw = $hw; hr = $hr; hsOk = $hsOk; hsPending = $hsPend; hasHs = ((Test-Path -LiteralPath (Join-Path $dir '최종_해설.md')) -or $hvs.Count -gt 0)
     editStage = (Get-EditStage $dir); editPaused = (Test-Path -LiteralPath (Join-Path $dir 'EDIT_PAUSED'))
     reviewMode = $rm; decide = $decide; rm = $rmInfo
     view = "$view"; sd = $sd; sr = $sr; sa = $sa; pw = $pw; pr = $pr; iw = $iw; ir = $ir; solve = $solve
@@ -622,8 +654,8 @@ function Invoke-Api($ctx) {
         $dir = Resolve-Job $name
         $o = @{ jobs = (Get-Jobs); job = $null }
         if ($dir) {
-          $ws = 0; $wp = 0; $wi = 0; [void][int]::TryParse("$($q['sv'])", [ref]$ws); [void][int]::TryParse("$($q['pv'])", [ref]$wp); [void][int]::TryParse("$($q['iv'])", [ref]$wi)
-          $o.job = Get-JobState $dir $ws $wp $wi
+          $ws = 0; $wp = 0; $wi = 0; $wh = 0; [void][int]::TryParse("$($q['sv'])", [ref]$ws); [void][int]::TryParse("$($q['pv'])", [ref]$wp); [void][int]::TryParse("$($q['iv'])", [ref]$wi); [void][int]::TryParse("$($q['hv'])", [ref]$wh)
+          $o.job = Get-JobState $dir $ws $wp $wi $wh
         }
         Send-Json $ctx $o; return
       }
@@ -698,11 +730,12 @@ function Invoke-Api($ctx) {
       if ("$($b.reopen)" -eq 'passage' -and $passageApproved) { Reopen-Passage $dir; $force = $true }
       elseif ("$($b.reopen)" -eq 'items') { $force = $true }
       $ep = Join-Path $dir 'EDIT_PAUSED'; if (Test-Path -LiteralPath $ep) { Remove-Item -LiteralPath $ep -Force }
-      if ((Test-ReviewMode $dir) -and (Test-Path -LiteralPath (Join-Path $dir '최종_지문과문항.md')) -and -not (Test-FinalStale $dir)) {
+      $hsOnly = (Test-HsStale $dir) -and -not $reqChanged
+      if ((Test-ReviewMode $dir) -and (Test-Path -LiteralPath (Join-Path $dir '최종_지문과문항.md')) -and -not (Test-FinalStale $dir) -and -not $hsOnly) {
         if (-not $force) { Send-Json $ctx @{ confirm = '검토 모드에서 확정한 최종본입니다. 최종 검토를 한 번 더 할까요? (바뀐 필수 요구 사항이 있으면 함께 반영해 점검합니다)' }; return }
         $rf = Join-Path $dir '최종검토_기준.txt'; if (Test-Path -LiteralPath $rf) { Remove-Item -LiteralPath $rf -Force }
       }
-      if ((Test-Path -LiteralPath (Join-Path $dir '최종_지문과문항.md')) -and -not $force -and -not (Test-FinalStale $dir)) {
+      if ((Test-Path -LiteralPath (Join-Path $dir '최종_지문과문항.md')) -and -not $force -and -not (Test-FinalStale $dir) -and -not $hsOnly) {
         $msg = if ($reqChanged) { '이 작업은 지문과 문항이 모두 최종 승인되었습니다. 바뀐 필수 요구 사항으로 문항을 다시 검토·수정할까요? (승인된 지문은 고치지 않습니다)' } else { '이 작업은 지문과 문항이 모두 최종 승인되었습니다. 문항을 한 번 더 다듬을까요?' }
         Send-Json $ctx @{ confirm = $msg }; return
       }
@@ -934,6 +967,9 @@ function Invoke-Api($ctx) {
       if ($s -and $s.state -eq 'running') { Send-Json $ctx @{ error = '이미 추출하는 중입니다.' } 400; return }
       if (-not ((Test-Path -LiteralPath (Join-Path $dir '최종_지문과문항.md')) -or (Test-Path -LiteralPath (Join-Path $dir '지문과문항.md')))) {
         Send-Json $ctx @{ error = '아직 문항이 없습니다. 문항 제작까지 끝난 뒤 추출해 주세요.' } 400; return
+      }
+      if ("$($b.kind)" -eq 'hs' -and -not ((Test-Path -LiteralPath (Join-Path $dir '최종_해설.md')) -or (Get-Versions $dir '해설v*-작성.md').Count)) {
+        Send-Json $ctx @{ error = '아직 해설이 없습니다. 최종 검토 뒤 해설 작성(5단계)이 끝나면 추출할 수 있습니다.' } 400; return
       }
       Start-Export $dir $b
       Send-Json $ctx @{ ok = $true }; return

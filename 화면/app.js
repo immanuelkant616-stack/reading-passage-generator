@@ -20,7 +20,7 @@ const api = {
 };
 
 const S = {
-  job: null, newMode: false, tab: 'view', sv: 0, pv: 0, iv: 0, sdSeg: 'd',
+  job: null, newMode: false, tab: 'view', sv: 0, pv: 0, iv: 0, hv: 0, sdSeg: 'd', hsSeg: 'w',
   last: null, runJob: null, wasRunning: false,
   cache: {}, inputsFor: null, jobsKey: '', fails: 0, polling: false,
   importSet: null, edFocus: 'edPassage',
@@ -139,21 +139,27 @@ function setPane(el, key, html, ver) {
 }
 
 // ── 그리기 ─────────────────────────────────────────────────
-const STEPS = [['구조설계', '구조 설계'], ['구조검토', '구조 검토'], ['집필', '지문 집필'], ['검토', '지문 검토'], ['문항제작', '문항 제작'], ['블라인드풀이', '블라인드 풀이'], ['문항검토', '문항 검토'], ['최종검토', '최종 검토'], ['완료', '완료']];
+const STEPS = [['구조설계', '구조 설계'], ['구조검토', '구조 검토'], ['집필', '지문 집필'], ['검토', '지문 검토'], ['문항제작', '문항 제작'], ['블라인드풀이', '블라인드 풀이'], ['문항검토', '문항 검토'], ['최종검토', '최종 검토'], ['해설작성', '해설 작성'], ['해설검토', '해설 검토'], ['완료', '완료']];
 // 상태.txt의 단계 이름 → 진행 표시줄 칸 번호
-const PHASE_STEP = { '구조설계': 0, '구조설계분석': 0, '샘플분석': 1, '구조검토': 1, '집필': 2, '검토': 3, '문항제작': 4, '블라인드풀이': 5, '문항검토': 6, '최종검토': 7 };
+const PHASE_STEP = { '구조설계': 0, '구조설계분석': 0, '샘플분석': 1, '구조검토': 1, '집필': 2, '검토': 3, '문항제작': 4, '블라인드풀이': 5, '문항검토': 6, '최종검토': 7, '해설작성': 8, '해설검토': 9 };
 const STRUCT_PHASES = ['구조설계', '구조설계분석', '샘플분석', '구조검토'];
 
+function hsVerdict(t) { const m = /Status\W{0,8}(APPROVE|REVISE)/i.exec(t || ''); return m ? m[1].toUpperCase() : ''; }
+// 해설 단계 칸에 붙는 작은 글씨
+function hsSubs(js, run) {
+  return [js.hvs.length ? 'v' + (js.phase === '해설작성' && run ? js.cur : last(js.hvs)) : (js.frOk && !js.hsOk ? '대기' : ''),
+    js.hsOk ? '승인' : (js.phase === '해설검토' && run ? 'v' + js.cur : '')];
+}
 function frVerdict(t) { const m = /Status\W{0,8}(PASS|FLAG)/i.exec(t || ''); return m ? (m[1].toUpperCase() === 'PASS' ? '통과' : '확인 필요') : ''; }
 
-const RSTEPS = ['세트 입력', '지문 ‖ 문항 검토', '사용자 결정', 'AI 수정', '최종 확정', '최종 검토', '완료'];
+const RSTEPS = ['세트 입력', '지문 ‖ 문항 검토', '사용자 결정', 'AI 수정', '최종 확정', '최종 검토', '해설 작성·검토', '완료'];
 function renderStepsReview(js) {
   const rm = js.rm || {}, run = js.running;
-  const allDone = js.final && js.frOk && !run;
+  const allDone = js.final && js.frOk && js.hsOk && !run;
   let cur = 1;
   if (allDone) cur = 99;
-  else if (run) cur = js.phase === '세트검토' ? 1 : /^AI/.test(js.phase) ? 3 : js.phase === '최종검토' ? 5 : 1;
-  else if (js.final) cur = 5;
+  else if (run) cur = js.phase === '세트검토' ? 1 : /^AI/.test(js.phase) ? 3 : js.phase === '최종검토' ? 5 : /^해설/.test(js.phase) ? 6 : 1;
+  else if (js.final) cur = js.frOk ? 6 : 5;
   else if (js.decide === 'reviewed') cur = 2;
   else if (rm.aiReq && rm.reviewed) cur = 3;
   const vv = v => v === 'APPROVE' ? '승인' : v === 'REVISE' ? '수정' : '';
@@ -162,7 +168,8 @@ function renderStepsReview(js) {
     js.decide === 'reviewed' ? [vv(rm.pVerdict), rm.hasItems ? vv(rm.iVerdict) : ''].filter(Boolean).join('·') : '',
     run && /^AI/.test(js.phase) ? '→ v' + js.cur : '',
     js.final ? '확정' : '',
-    js.phase === '최종검토' && run ? 'v' + js.cur : (js.frOk && js.frs.length ? frVerdict(js.fr) : (js.final ? '대기' : '')), ''];
+    js.phase === '최종검토' && run ? 'v' + js.cur : (js.frOk && js.frs.length ? frVerdict(js.fr) : (js.final ? '대기' : '')),
+    hsSubs(js, run).filter(Boolean).join(' · '), ''];
   $('steps').innerHTML = RSTEPS.map((t, i) => {
     const done = i < cur, now = i === cur;
     const cls = done ? 'done' : now ? ('now ' + (run ? 'run' : 'paused')) : '';
@@ -173,7 +180,7 @@ function renderStepsReview(js) {
 function renderSteps(js) {
   if (js && js.reviewMode) { renderStepsReview(js); return; }
   let cur = -1;
-  const allDone = js && js.final && js.frOk && !js.running;
+  const allDone = js && js.final && js.frOk && js.hsOk && !js.running;
   if (js && !allDone) {
     cur = js.phase in PHASE_STEP ? PHASE_STEP[js.phase] : -1;
     if (cur < 0) cur = typeof js.resume === 'number' ? js.resume : (js.pApproved ? 4 : 0);
@@ -188,8 +195,9 @@ function renderSteps(js) {
     js.phase === '블라인드풀이' && run ? 'v' + js.cur : '',
     js.final ? '승인' : (js.phase === '문항검토' && run ? 'v' + js.cur : ''),
     js.phase === '최종검토' && run ? 'v' + js.cur : (js.frOk && js.frs.length ? frVerdict(js.fr) : (js.final ? '대기' : '')),
+    ...hsSubs(js, run),
     '',
-  ] : ['', '', '', '', '', '', '', '', ''];
+  ] : ['', '', '', '', '', '', '', '', '', '', ''];
   $('steps').innerHTML = STEPS.map((s, i) => {
     const done = allDone || (cur >= 0 && i < cur);
     const now = i === cur;
@@ -215,7 +223,7 @@ function renderLive(js) {
 function renderButtons(js) {
   const run = !!(js && js.running);
   $('btnExport').disabled = !(js && js.canExport);
-  $('btnExport').title = js && js.canExport ? '지문·문항을 OMEGA 독서 문제지 양식의 한글 파일로 만듭니다' : '문항까지 나오면 한글 파일로 추출할 수 있습니다';
+  $('btnExport').title = js && js.canExport ? '지문·문항(문제지) 또는 해설(해설지)을 OMEGA 양식의 한글 파일로 만듭니다' : '문항까지 나오면 한글 파일로 추출할 수 있습니다';
   $('btnStart').disabled = run;
   $('btnCont').disabled = run || !js;
   $('btnStop').disabled = !run;
@@ -266,18 +274,18 @@ function render(js) {
   renderSteps(js); renderLive(js); renderButtons(js);
   const ok = '<span class="ok">✓</span>';
   if (!js) {
-    tabTitle('tabView', '지문·문항'); tabTitle('tabSd', '구조 설계'); tabTitle('tabPw', '지문 제작'); tabTitle('tabPr', '지문 검토'); tabTitle('tabIw', '문항 제작'); tabTitle('tabIr', '문항 검토'); tabTitle('tabFr', '최종 검토');
-    fillVer($('svSel'), [], 0); fillVer($('pvSel'), [], 0); fillVer($('ivSel'), [], 0);
+    tabTitle('tabView', '지문·문항'); tabTitle('tabSd', '구조 설계'); tabTitle('tabPw', '지문 제작'); tabTitle('tabPr', '지문 검토'); tabTitle('tabIw', '문항 제작'); tabTitle('tabIr', '문항 검토'); tabTitle('tabFr', '최종 검토'); tabTitle('tabHs', '해설');
+    fillVer($('svSel'), [], 0); fillVer($('pvSel'), [], 0); fillVer($('ivSel'), [], 0); fillVer($('hvSel'), [], 0);
     $('sdVerdict').textContent = '';
     if (S.importSet) { const t = joinSet(S.importSet, '□ 검토할 세트 (시작 전) — [▶ 시작]을 누르면 지문 검토와 문항 검토를 동시에 합니다'); setPane($('paper'), 'imp|' + t, paper(t), 'new'); }
     else setPane($('paper'), 'new', NEW_HTML, 'new');
     $('tabSd').hidden = false; verLabels(false); renderDecide(null);
     renderEditBar(null);
-    for (const id of ['bodySd', 'bodyPw', 'bodyPr', 'bodyIw', 'bodyIr', 'bodyFr']) setPane($(id), 'new', '<div class="wrap"><div class="placeholder">(새 지문을 시작하면 여기에 차례로 나타납니다.<br>위쪽 버튼으로 지침은 미리 고쳐 둘 수 있습니다)</div></div>', 'new');
+    for (const id of ['bodySd', 'bodyPw', 'bodyPr', 'bodyIw', 'bodyIr', 'bodyFr', 'bodyHs']) setPane($(id), 'new', '<div class="wrap"><div class="placeholder">(새 지문을 시작하면 여기에 차례로 나타납니다.<br>위쪽 버튼으로 지침은 미리 고쳐 둘 수 있습니다)</div></div>', 'new');
     setPane($('logText'), 'new', '', 'new');
     return;
   }
-  fillVer($('svSel'), js.svs, S.sv); fillVer($('pvSel'), js.pvs, S.pv); fillVer($('ivSel'), js.ivs, S.iv);
+  fillVer($('svSel'), js.svs, S.sv); fillVer($('pvSel'), js.pvs, S.pv); fillVer($('ivSel'), js.ivs, S.iv); fillVer($('hvSel'), js.hvs || [], S.hv);
   tabTitle('tabView', js.final && js.frOk ? '✓ 최종 지문·문항' : js.final ? '최종 지문·문항' : '지문·문항');
   tabTitle('tabSd', '구조 설계' + (js.sv ? ' v' + js.sv : '') + (js.sApproved && js.sv === last(js.svs) ? ok : ''));
   tabTitle('tabPw', '지문 제작' + (js.pv ? ' v' + js.pv : '') + (js.pApproved && js.pv === last(js.pvs) ? ok : ''));
@@ -285,6 +293,7 @@ function render(js) {
   tabTitle('tabIw', '문항 제작' + (js.iv ? ' v' + js.iv : '') + (js.final && js.iv === last(js.ivs) ? ok : ''));
   tabTitle('tabIr', '문항 검토' + (js.iv ? ' v' + js.iv : ''));
   tabTitle('tabFr', '최종 검토' + (js.frs.length ? ' v' + last(js.frs) : '') + (js.frOk && js.frs.length ? ok : ''));
+  tabTitle('tabHs', '해설' + (js.hv ? ' v' + js.hv : '') + (js.hsOk && js.hv === last(js.hvs) ? ok : ''));
   const rmode = !!js.reviewMode;
   $('tabSd').hidden = rmode; if (rmode && S.tab === 'sd') selectTab('view');
   verLabels(rmode);
@@ -315,6 +324,10 @@ function render(js) {
   setPane($('bodyIr'), js.ir + '|' + js.solve, `<div class="wrap">${irHtml}</div>`, ver + ':i' + js.iv);
   const frHtml = md(js.fr) + (js.userEdits && js.userEdits.trim() ? `<div class="sep">사용자 직접 수정 내역 — 제작자는 유지하고, 검토자는 포함해서 검토합니다</div>${md(js.userEdits)}` : '');
   setPane($('bodyFr'), js.fr + '|' + js.userEdits, `<div class="wrap">${frHtml}</div>`, ver + ':f' + last(js.frs));
+  const hv = hsVerdict(js.hr), hvEl = $('hsVerdict');
+  if (hvEl.textContent !== hv) { hvEl.textContent = hv; hvEl.className = 'seg-v ' + (hv === 'APPROVE' ? 'acc' : hv === 'REVISE' ? 'rej' : ''); }
+  const hsSrc = S.hsSeg === 'r' ? js.hr : js.hw;
+  setPane($('bodyHs'), S.hsSeg + '|' + hsSrc, `<div class="wrap">${md(hsSrc)}</div>`, ver + ':h' + js.hv + S.hsSeg);
   const log = $('logText'), box = $('paneLog');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   if (log.textContent !== js.log) { log.textContent = js.log || '(아직 기록이 없습니다)'; if (atBottom || S.tab !== 'log') box.scrollTop = box.scrollHeight; }
@@ -338,14 +351,14 @@ async function poll() {
   S.polling = true;
   try {
     const q = S.newMode ? '' : (S.job || '__latest__');
-    const st = await api.get(`/api/state?job=${encodeURIComponent(q)}&sv=${S.sv}&pv=${S.pv}&iv=${S.iv}`);
+    const st = await api.get(`/api/state?job=${encodeURIComponent(q)}&sv=${S.sv}&pv=${S.pv}&iv=${S.iv}&hv=${S.hv || 0}`);
     S.fails = 0; $('banner').hidden = true;
     const js = st.job;
     if (js) {
       if (S.job !== js.job) { S.job = js.job; S.cache = {}; }
       if (S.inputsFor !== S.job) await loadInputs(S.job);
       if (S.runJob === js.job && S.wasRunning && !js.running) {
-        if (!S.editing) { chime(); toast(js.final && js.frOk ? '모든 단계가 끝났습니다. 최종 지문·문항과 최종 검토를 확인하세요.' : '작업이 멈췄습니다. ' + js.statusText); }
+        if (!S.editing) { chime(); toast(js.final && js.frOk && js.hsOk ? '모든 단계가 끝났습니다. 최종 지문·문항과 해설을 확인하세요. 해설지는 [⇩ 파일 추출]에서 받을 수 있습니다.' : '작업이 멈췄습니다. ' + js.statusText); }
       }
       S.runJob = js.job; S.wasRunning = js.running;
       watchExport(js);
@@ -372,7 +385,7 @@ function payload() {
 
 function selectTab(t) {
   S.tab = t;
-  const map = { view: 'paneView', sd: 'paneSd', pw: 'panePw', pr: 'panePr', iw: 'paneIw', ir: 'paneIr', fr: 'paneFr', log: 'paneLog' };
+  const map = { view: 'paneView', sd: 'paneSd', pw: 'panePw', pr: 'panePr', iw: 'paneIw', ir: 'paneIr', fr: 'paneFr', hs: 'paneHs', log: 'paneLog' };
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === map[t]));
   // 버전 고르기는 지금 탭에 맞는 것만 보인다
@@ -380,7 +393,7 @@ function selectTab(t) {
   if (t === 'log') { const b = $('paneLog'); b.scrollTop = b.scrollHeight; }
 }
 
-function resetView() { S.sv = 0; S.pv = 0; S.iv = 0; S.cache = {}; selectTab('view'); }
+function resetView() { S.sv = 0; S.pv = 0; S.iv = 0; S.hv = 0; S.cache = {}; selectTab('view'); }
 
 function enterNewMode(clearImport) {
   S.newMode = true; S.job = null; S.inputsFor = null; S.runJob = null; S.wasRunning = false;
@@ -529,6 +542,14 @@ document.querySelectorAll('#sdSeg [data-seg]').forEach(b => {
   };
 });
 $('ivSel').onchange = e => { S.iv = +e.target.value; poll(); };
+$('hvSel').onchange = e => { S.hv = +e.target.value; poll(); };
+document.querySelectorAll('#hsSeg [data-seg]').forEach(b => {
+  b.onclick = () => {
+    S.hsSeg = b.dataset.seg;
+    document.querySelectorAll('#hsSeg [data-seg]').forEach(x => x.classList.toggle('on', x === b));
+    if (S.last) render(S.last);
+  };
+});
 
 document.querySelectorAll('[data-paste]').forEach(b => {
   b.onclick = () => guard(async () => {
@@ -700,7 +721,7 @@ async function edSave(review, keep) {
     toast(r.msg || '저장했습니다.'); poll(); return;
   }
   $('edModal').hidden = true; S.editing = false;
-  if (r.started) { S.runJob = S.job; S.wasRunning = true; S.pv = 0; S.iv = 0; }
+  if (r.started) { S.runJob = S.job; S.wasRunning = true; S.pv = 0; S.iv = 0; S.hv = 0; }
   toast(r.msg || '저장했습니다.'); poll();
 }
 const isSaveKey = e => (e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyS' || /^[sSㄴ]$/.test(e.key));
@@ -731,7 +752,7 @@ async function rvDecide(action) {
     if (!ok) return;
   }
   const r = await api.post('/api/review/decide', { ...payload(), job: S.job, action });
-  if (r.started) { S.runJob = S.job; S.wasRunning = true; S.pv = 0; S.iv = 0; }
+  if (r.started) { S.runJob = S.job; S.wasRunning = true; S.pv = 0; S.iv = 0; S.hv = 0; }
   S.reqSaved = $('req').value; reqBadge();
   toast(r.msg || '진행합니다.'); poll();
 }
@@ -1088,11 +1109,38 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('gcModa
 // ── 한글 파일 추출 ─────────────────────────────────────────
 const EX = { job: null, last: '' };
 const DEFAULT_COVER = '2028학년도 OMEGA 모의고사 문제지 1회';
+const DEFAULT_COVER_H = '국어　영역　1회　해설';
+EX.kind = localStorage.getItem('dokseo.exKind') === 'hs' ? 'hs' : 'q';
+const exCoverKey = () => EX.kind === 'hs' ? 'dokseo.exCoverH' : 'dokseo.exCover';
+const exCoverDef = () => EX.kind === 'hs' ? DEFAULT_COVER_H : DEFAULT_COVER;
+const exReady = js => !!(js && (EX.kind === 'hs' ? js.hasHs : js.canExport));
+
+function exSrcHtml(js) {
+  if (EX.kind === 'hs') {
+    if (js.hsOk) return `<b>검토를 통과한 해설</b>(최종_해설.md)로 만듭니다.`;
+    if (js.hsPending && js.hasHs) return `<span class="warn">해설을 쓴 뒤 최종본이 바뀌었거나 아직 해설 검토 승인 전입니다.</span> 가장 최근 해설로 만듭니다. [이어서 하기]로 해설을 마친 뒤 다시 추출하는 것이 좋습니다.`;
+    if (js.hasHs) return `<span class="warn">아직 해설 검토 승인 전입니다.</span> 가장 최근 해설 원고로 만듭니다.`;
+    return `<span class="warn">아직 해설이 없습니다.</span> 최종 검토가 끝난 뒤 [이어서 하기]를 누르면 해설 작성·검토(5단계)를 하고, 그다음 추출할 수 있습니다.`;
+  }
+  return js.final
+    ? `<b>최종 승인된 지문·문항</b>(${esc(js.job)})으로 만듭니다.`
+    : `<span class="warn">아직 최종 승인 전입니다.</span> 지금까지 나온 지문·문항(지문과문항.md)으로 만듭니다.`;
+}
+function setExKind(k, js) {
+  EX.kind = k;
+  document.querySelectorAll('#exKind [data-kind]').forEach(b => b.classList.toggle('on', b.dataset.kind === k));
+  $('exTpl').textContent = k === 'hs' ? 'OMEGA 국어 해설지 양식 (해설지_샘플_국어_261209 · 프로그램 내장 · TR)' : 'OMEGA 독서 문제지 양식 (프로그램 내장 · TR)';
+  $('exCover').value = localStorage.getItem(exCoverKey()) || exCoverDef();
+  $('exGapF').hidden = k === 'hs';
+  $('exHintQ').hidden = k === 'hs'; $('exHintH').hidden = k !== 'hs';
+  if (js) { $('exSrc').innerHTML = exSrcHtml(js); renderExport(js); }
+}
+document.querySelectorAll('#exKind [data-kind]').forEach(b => { b.onclick = () => { localStorage.setItem('dokseo.exKind', b.dataset.kind); setExKind(b.dataset.kind, S.last); }; });
 
 function renderExport(js) {
   const st = $('exStatus'), e = js && js.exp;
   const running = !!(e && e.state === 'running');
-  $('exGo').disabled = running || !(js && js.canExport);
+  $('exGo').disabled = running || !exReady(js);
   $('exGo').textContent = e && e.state === 'done' ? '다시 추출' : '추출';
   ['exHwp', 'exPdf', 'exFolder'].forEach(id => { $(id).hidden = !(e && e.state === 'done'); });
   if (!e) { st.hidden = true; return; }
@@ -1101,7 +1149,7 @@ function renderExport(js) {
   if (e.state === 'done') {
     const name = String(e.hwp || '').split(/[\\/]/).pop();
     const w = (e.warnings || []).length ? `<ul>${e.warnings.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
-    st.className = 'ex-status ok'; st.innerHTML = `<b>✓ ${esc(name)}</b>${esc(e.summary || '')}${w}`; return;
+    st.className = 'ex-status ok'; st.innerHTML = `<b>✓ ${esc(name)}</b>${esc(e.summary || '')}${e.source ? ' · ' + esc(e.source) + '로 만듦' : ''}${w}`; return;
   }
   st.className = 'ex-status err'; st.innerHTML = `<b>추출하지 못했습니다</b>${esc(e.error || '알 수 없는 오류')}`;
 }
@@ -1119,21 +1167,18 @@ function watchExport(js) {
 
 $('btnExport').onclick = () => {
   const js = S.last; if (!js) return;
-  $('exCover').value = localStorage.getItem('dokseo.exCover') || DEFAULT_COVER;
   $('exStart').value = localStorage.getItem('dokseo.exStart') || '1';
   $('exGap').value = localStorage.getItem('dokseo.exGap') || '2';
-  $('exSrc').innerHTML = js.final
-    ? `<b>최종 승인된 지문·문항</b>(${esc(js.job)})으로 만듭니다.`
-    : `<span class="warn">아직 최종 승인 전입니다.</span> 지금까지 나온 지문·문항(지문과문항.md)으로 만듭니다.`;
-  renderExport(js);
+  setExKind(EX.kind, js);
   $('exModal').hidden = false;
 };
 $('exClose').onclick = () => { $('exModal').hidden = true; };
 $('exGo').onclick = () => guard(async () => {
-  localStorage.setItem('dokseo.exCover', $('exCover').value.trim() || DEFAULT_COVER);
+  const cover = $('exCover').value.trim() || exCoverDef();
+  localStorage.setItem(exCoverKey(), cover);
   localStorage.setItem('dokseo.exStart', $('exStart').value || '1');
   localStorage.setItem('dokseo.exGap', $('exGap').value || '2');
-  await api.post('/api/export', { job: S.job, cover: $('exCover').value.trim() || DEFAULT_COVER, start: +$('exStart').value || 1, gap: +$('exGap').value });
+  await api.post('/api/export', { job: S.job, kind: EX.kind, cover, start: +$('exStart').value || 1, gap: +$('exGap').value });
   EX.job = S.job; EX.last = 'running';
   $('exStatus').hidden = false; $('exStatus').className = 'ex-status run'; $('exStatus').innerHTML = '<span class="spin"></span>시작하는 중…';
   $('exGo').disabled = true;

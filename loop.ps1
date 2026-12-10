@@ -5,6 +5,7 @@
 #   2단계 지문: 집필자 ↔ 검토자, APPROVE 나면 3단계로
 #   3단계 문항: 문항제작자 → 블라인드 풀이자 → 문항검토자, APPROVE 나면 4단계로
 #   4단계 최종 검토: 최종검토자가 구조·지문·문항 기준과 형식(오타·비문)을 총점검, 형식 교정은 최종본에 바로 반영
+#   5단계 해설: 해설작성자 ↔ 해설검토자, APPROVE 나면 최종_해설.md (⇩ 파일 추출 → 해설지). 최종본이 바뀌면 해설도 다시
 #   사용자 직접 수정(화면): 사용자수정.md에 남고, 제작자·검토자에게 '유지할 사용자 수정'으로 넘어간다.
 #   최종본이 마지막 최종 검토 뒤에 바뀌었으면(사용자 수정) 3단계를 건너뛰고 최종 검토만 한다.
 #   검토 모드(검토모드.txt): 사용자가 가져온 세트(세트vNN.md)를 지문 검토 ‖ (블라인드 풀이 → 문항 검토)로 동시에 검토하고 멈춘다.
@@ -249,6 +250,44 @@ function Write-View([string]$header, [string]$passage, [string]$items, [string]$
   return $t
 }
 
+# [정답] 줄 → @{ 문항 번호 = '④' }. '1번(④, 2점) / 2번(⑤…' 꼴, 못 읽으면 원문자 순서대로
+function Get-AnswerMap([string]$answers) {
+  $m = @{}
+  foreach ($x in [regex]::Matches("$answers", '(\d{1,2})\s*번?\s*[\(（:\.]?\s*([①-⑩])')) { $m[[int]$x.Groups[1].Value] = $x.Groups[2].Value }
+  if (-not $m.Count) { $i = 0; foreach ($x in [regex]::Matches("$answers", '[①-⑩]')) { $i++; $m[$i] = $x.Value } }
+  return $m
+}
+# 해설 원고 형식 점검(스크립트): 【문항 n】 수·정답, 문항별 정답·오답 해설 선지 수, 필수 제목
+function Test-Commentary([string]$body, [int]$qN, $ansMap) {
+  $issues = @(); $lines = @((Get-Norm $body) -split "`n")
+  foreach ($h in '【분야】', '【세트 제목】', '【지문 해설】', '【문단별 핵심】') { if (-not ($lines | Where-Object { $_.Trim().StartsWith($h) })) { $issues += "$h 제목이 없음" } }
+  $items = @(); $cur = $null; $part = ''
+  foreach ($l in $lines) {
+    $t = $l.Trim()
+    $hm = [regex]::Match($t, '^【문항\s*(\d{1,2})】\s*(?:정답\s*)?([①-⑩])?')
+    if ($hm.Success) { $cur = @{ n = [int]$hm.Groups[1].Value; ans = $hm.Groups[2].Value; ok = @(); ng = @() }; $items += $cur; $part = ''; continue }
+    if (-not $cur) { continue }
+    if ($t -match '^【(정답 해설|오답 해설)】') { $part = $Matches[1]; continue }
+    if ($t -match '^【') { $part = ''; continue }
+    if ($t -match '^([①-⑩])\s') { if ($part -eq '정답 해설') { $cur.ok += $Matches[1] } elseif ($part -eq '오답 해설') { $cur.ng += $Matches[1] } }
+  }
+  if ($qN -gt 0 -and $items.Count -ne $qN) { $issues += "【문항 n】이 $($items.Count)개 — 최종본 문항은 ${qN}개" }
+  foreach ($it in $items) {
+    $want = $ansMap[$it.n]
+    if (-not $it.ans) { $issues += "문항 $($it.n): 머리 줄에 정답 번호가 없음" }
+    elseif ($want -and $it.ans -ne $want) { $issues += "문항 $($it.n): 머리 줄 정답 $($it.ans) ≠ 최종본 정답 $want" }
+    if ($it.ok.Count -ne 1) { $issues += "문항 $($it.n): 정답 해설 선지 $($it.ok.Count)개(1개여야 함)" }
+    elseif ($it.ans -and $it.ok[0] -ne $it.ans) { $issues += "문항 $($it.n): 정답 해설 선지 $($it.ok[0]) ≠ 머리 줄 정답 $($it.ans)" }
+    if ($it.ng.Count -ne 4) { $issues += "문항 $($it.n): 오답 해설 선지 $($it.ng.Count)개(4개여야 함)" }
+    $all = @($it.ok + $it.ng | Select-Object -Unique)
+    if ($all.Count -ne ($it.ok.Count + $it.ng.Count)) { $issues += "문항 $($it.n): 선지 번호가 겹침" }
+  }
+  if ($body -match '\*\*') { $issues += '마크다운 굵게(**)를 씀' }
+  $sum = "문항 $($items.Count)개" + $(if ($issues.Count) { " · 형식 문제 $($issues.Count)건" } else { ' · 형식 이상 없음' })
+  $detail = if ($issues.Count) { ($issues | ForEach-Object { "- $_" }) -join "`n" } else { '- 이상 없음 (【 】 제목, 문항 수·정답, 문항별 정답 1·오답 4 선지)' }
+  return @{ Summary = $sum; Detail = $detail; Count = $issues.Count }
+}
+
 try {
   if (Test-Path -LiteralPath $stopFile) { Remove-Item -LiteralPath $stopFile -Force }
   Write-Utf8 (Get-RunPath 'pid.txt') "$PID"
@@ -323,6 +362,7 @@ try {
   }
   $passageOk = Test-Path -LiteralPath $approvedFile
   $halt = $false
+  $doneParts = @()   # 끝날 때 상태 문구에 붙일 이번 실행의 결과(최종 검토·해설)
 
   # ════════ 검토 모드: 사용자가 가져온 지문·문항 세트 ════════
   if ($reviewMode -and -not (Test-Path -LiteralPath (Get-RunPath '최종_지문과문항.md'))) {
@@ -875,9 +915,12 @@ $(Or-None $review '(없음 — 첫 검토)')
   $frBaseFile = Get-RunPath '최종검토_기준.txt'
   $finalStale = (Test-Path -LiteralPath $finalFile) -and ((Get-TextHash (Read-Utf8 $finalFile)) -ne (Read-Utf8 $frBaseFile).Trim())
   if ($finalStale -and -not $halt) { Write-Log '■ 최종본이 마지막 최종 검토 뒤에 바뀜 — 문항 단계는 건너뛰고 4단계 최종 검토만 진행' }
+  # 최종 검토까지 끝났고 해설만 남았으면(해설이 없거나 최종본이 해설 뒤에 바뀜) 문항 단계는 건너뛰고 5단계 해설로 간다
+  $hsPending = (Test-Path -LiteralPath $finalFile) -and -not $finalStale -and -not $reqNew -and ((Get-TextHash (Read-Utf8 $finalFile)) -ne (Read-Utf8 (Get-RunPath '해설_기준.txt')).Trim())
+  if ($hsPending -and -not $halt) { Write-Log '■ 최종 검토까지 끝남 — 5단계 해설만 진행' }
 
   # ════════ 3단계: 문항 ════════
-  if (-not $reviewMode -and $passageOk -and -not $halt -and -not $finalStale) {
+  if (-not $reviewMode -and $passageOk -and -not $halt -and -not $finalStale -and -not $hsPending) {
     $approved = Read-Utf8 $approvedFile
     $pv = [regex]::Match((Read-Utf8 (Get-RunPath '최종지문.md')), 'v(\d+)').Groups[1].Value
     $base = Get-Section $approved '2'
@@ -1149,10 +1192,146 @@ $guideRef
     }
     Write-Utf8 $frBaseFile (Get-TextHash (Read-Utf8 $finalFile))
     Write-Log "최종 검토 v$fround 완료 ($($r.Sec)초) — 판정 $fv, 형식 교정 ${fixN}건, 내용상 남은 문제 ${issueN}건 · $applied"
-    $doneMsg = if ($fv -eq 'PASS') { "모든 단계 완료 — 최종 검토 v$fround 통과" } else { "모든 단계 완료 — 최종 검토 v$fround 에서 내용상 확인할 문제 ${issueN}건 (최종 검토 탭 참고)" }
-    Stop-Run $doneMsg "모든 단계 완료. $doneMsg"
-  } elseif (-not $halt -and (Test-Path -LiteralPath $finalFile)) {
-    Stop-Run '모든 단계 완료' '모든 단계 완료 (최종본이 바뀌지 않아 최종 검토를 다시 하지 않음).'
+    $doneParts += $(if ($fv -eq 'PASS') { "최종 검토 v$fround 통과" } else { "최종 검토 v$fround 에서 내용상 확인할 문제 ${issueN}건 (최종 검토 탭 참고)" })
+    Write-Log "■ 4단계 끝. 5단계 해설(작성 ⇄ 검토)로 넘어감."
+  }
+
+  # ════════ 5단계: 해설 (해설 작성 ⇄ 해설 검토) ════════
+  #   최종 검토를 마친 최종본으로 해설 원고를 쓰고 검토한다. APPROVE면 최종_해설.md(한글 해설지 추출의 원본)와 해설_기준.txt(그때 최종본 해시).
+  #   최종본이 나중에 바뀌면(사용자 수정 → 최종 검토) 승인된 해설을 바탕으로 바뀐 곳만 고친 새 판을 쓰고 다시 검토한다.
+  $hsFinalFile = Get-RunPath '최종_해설.md'
+  $hsBaseFile = Get-RunPath '해설_기준.txt'
+  $frDone = (Test-Path -LiteralPath $finalFile) -and ((Get-TextHash (Read-Utf8 $finalFile)) -eq (Read-Utf8 $frBaseFile).Trim())
+  $hsStale = $frDone -and ((Get-TextHash (Read-Utf8 $finalFile)) -ne (Read-Utf8 $hsBaseFile).Trim())
+  if ($hsStale -and -not $halt) {
+    $finalText = Read-Utf8 $finalFile
+    $fp = Get-ViewParts $finalText
+    $ansMap = Get-AnswerMap $fp.answers
+    $qN = Get-ItemTotal $fp.items
+    $ansLine = if ($ansMap.Count) { ($ansMap.Keys | Sort-Object | ForEach-Object { "$($_)번 $($ansMap[$_])" }) -join ' / ' } else { "(정답 줄을 읽지 못함 — 최종본의 [정답] 줄: $(Or-None $fp.answers '없음'))" }
+    $lastIt = Get-ChildItem -LiteralPath $RunDir -Filter '문항v*-제작.md' | Sort-Object Name | Select-Object -Last 1
+    $itemRef = if ($lastIt) { Get-Section (Read-Utf8 $lastIt.FullName) '3' } else { '' }
+    $lastFr = Get-ChildItem -LiteralPath $RunDir -Filter '최종검토v*.md' | Sort-Object Name | Select-Object -Last 1
+    $frRef = if ($lastFr) { Read-Utf8 $lastFr.FullName } else { '' }
+    $writerGuide = Read-Utf8 (Get-RolePath '해설작성자.md')
+
+    $hround = 1; $hdraft = ''; $hreview = ''; $needHR = $false; $baseApproved = ''
+    $lastH = Get-ChildItem -LiteralPath $RunDir -Filter '해설v*-작성.md' | Sort-Object Name | Select-Object -Last 1
+    if ($lastH) {
+      $n = [int]([regex]::Match($lastH.Name, '\d+').Value)
+      $hdraft = Read-Utf8 $lastH.FullName
+      $hrv = Get-RunPath "해설v$(NN $n)-검토.md"
+      if (Test-Path -LiteralPath $hrv) {
+        $hreview = Read-Utf8 $hrv; $hround = $n + 1
+        # 승인됐던 해설인데 최종본이 바뀜: 그 해설을 바탕으로 바뀐 곳만 고친다
+        if ((Get-Verdict $hreview) -eq 'APPROVE') { $baseApproved = Get-Section $hdraft '2'; $hreview = ''; Write-Log '최종본이 해설 승인 뒤에 바뀜 — 승인된 해설을 바탕으로 바뀐 곳을 고친 새 판을 씀' }
+      } else { $hround = $n; $needHR = $true }
+    }
+    Write-Log "■ 5단계 해설: v$hround $(if ($needHR) { '검토' } else { '작성' })부터"
+    $hWritten = 0; $hsOk = $false
+    while ($true) {
+      if (-not $needHR) {
+        if ($MaxRounds -gt 0 -and $hWritten -ge $MaxRounds) {
+          Stop-Run "해설 단계 최대 회차($MaxRounds) 도달 — [이어서 하기]로 계속" "해설 단계 최대 회차($MaxRounds)에 도달해 멈춤."
+          $halt = $true; break
+        }
+        if (Test-Stop) { Stop-Run '사용자가 정지함' '정지 요청으로 멈춤. (해설은 [이어서 하기]로 진행)'; $halt = $true; break }
+        Set-State "해설작성|$hround"
+        Write-Log "해설 v$hround 작성 시작"
+        $in = @"
+# 이번 출력 버전
+해설 v$hround
+
+# 지문 유형
+$format
+
+# 소재 및 사용자 요청
+$topic
+
+# 필수 요구 사항 (사용자 — 최우선)
+$reqW
+
+# 해설할 최종본 (지문·문항·정답 — 이것만 근거로 쓴다)
+$finalText
+
+# 문항 수와 정답 (스크립트 확인)
+문항 ${qN}개 · $ansLine
+
+# 문항 제작자의 선지 근거 매핑·해설 (참고 — 사용자 수정·최종 검토 교정 전의 옛 문구일 수 있음. 선지 문구는 반드시 위 최종본 기준)
+$(Or-None $itemRef '(없음 — 검토 모드 등 문항 제작 기록이 없는 작업)')
+
+# 최종 검토 결과 (참고)
+$(Or-None $frRef '(없음)')
+
+# 최종본이 바뀌기 전에 승인된 해설 (있으면 이것을 바탕으로 바뀐 지문·문항에 닿는 곳만 고친다)
+$(Or-None $baseApproved '(없음)')
+
+# 직전 해설 작성 출력
+$(if ($baseApproved) { '(위의 승인된 해설을 볼 것)' } else { Or-None $hdraft '(없음 — v1 첫 해설을 쓴다)' })
+
+# 해설 검토 의견
+$(Or-None $hreview '(없음)')
+"@
+        $r = Invoke-Agent (Get-RolePath '해설작성자.md') $in
+        $hdraft = $r.Text; $baseApproved = ''
+        Write-Utf8 (Get-RunPath "해설v$(NN $hround)-작성.md") $hdraft
+        $chk = Test-Commentary (Get-Section $hdraft '2') $qN $ansMap
+        Write-Log "해설 v$hround 작성 완료 ($($r.Sec)초) — $($chk.Summary)"
+        $hWritten++
+      }
+      $needHR = $false
+      if (Test-Stop) { Stop-Run '사용자가 정지함' "정지 요청으로 멈춤. (해설 v$hround 검토는 '이어서 하기'로 진행)"; $halt = $true; break }
+
+      Set-State "해설검토|$hround"
+      Write-Log "해설 v$hround 검토 시작"
+      $chk = Test-Commentary (Get-Section $hdraft '2') $qN $ansMap
+      $in = @"
+# 현재 라운드
+해설 v$hround
+
+# 지문 유형
+$format
+
+# 필수 요구 사항 (사용자 — 최우선, 가장 먼저 확인)
+$reqR
+
+# 최종본 (지문·문항·정답)
+$finalText
+
+# 문항 수와 정답 (스크립트 확인)
+문항 ${qN}개 · $ansLine
+
+# 스크립트 형식 점검 (해설 원고)
+$($chk.Detail)
+
+# 검토 대상 해설 작성 출력 (v$hround)
+$hdraft
+
+# 직전 해설 검토 의견
+$(Or-None $hreview '(없음 — 첫 검토)')
+
+# 참고: 해설 작성자 지침 (문체 기준 견본은 2절)
+$writerGuide
+"@
+      $r = Invoke-Agent (Get-RolePath '해설검토자.md') $in
+      $hreview = $r.Text
+      Write-Utf8 (Get-RunPath "해설v$(NN $hround)-검토.md") $hreview
+      $hv = Get-Verdict $hreview
+      Write-Log "해설 v$hround 검토 완료 ($($r.Sec)초) — 판정 $hv, Must-Fix $(Get-MustFixCount $hreview)개"
+      if ($hv -eq 'APPROVE') {
+        Write-Utf8 $hsFinalFile ("■ 최종 해설 — 해설 v$hround 승인`n`n" + (Get-Section $hdraft '2'))
+        Write-Utf8 $hsBaseFile (Get-TextHash (Read-Utf8 $finalFile))
+        Write-Log "해설 APPROVE (v$hround). 최종_해설.md 저장 — [⇩ 파일 추출]에서 '해설지'를 고르면 한글 해설지로 만들 수 있음."
+        $doneParts += "해설 v$hround 승인"
+        $hsOk = $true; break
+      }
+      $hround++
+    }
+  }
+
+  if (-not $halt -and (Test-Path -LiteralPath $finalFile)) {
+    if ($doneParts.Count) { $doneMsg = "모든 단계 완료 — $($doneParts -join ' · ')"; Stop-Run $doneMsg "모든 단계 완료. $doneMsg" }
+    else { Stop-Run '모든 단계 완료' '모든 단계 완료 (최종본이 바뀌지 않아 최종 검토·해설을 다시 하지 않음).' }
   }
 } catch {
   Write-Log "오류: $($_.Exception.Message)"

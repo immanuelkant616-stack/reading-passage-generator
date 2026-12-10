@@ -12,7 +12,7 @@
   <img class="logo" src="icon.png" alt="">
   <div class="title">
     <h1>독서 지문 제작기</h1>
-    <p>평가원 독서(인문) · 구조 설계 ⇄ 구조 검토 → 지문 집필 ⇄ 검토 → 문항 제작 → 블라인드 풀이 → 문항 검토 → 최종 검토</p>
+    <p>평가원 독서(인문) · 구조 설계 ⇄ 구조 검토 → 지문 집필 ⇄ 검토 → 문항 제작 → 블라인드 풀이 → 문항 검토 → 최종 검토 → 해설 작성 ⇄ 해설 검토</p>
   </div>
   <div class="grow"></div>
   <label class="jobpick" title="지난 작업을 골라 다시 볼 수 있습니다">
@@ -103,11 +103,13 @@
       <button class="tab" data-tab="iw" id="tabIw">문항 제작</button>
       <button class="tab" data-tab="ir" id="tabIr">문항 검토</button>
       <button class="tab" data-tab="fr" id="tabFr">최종 검토</button>
+      <button class="tab" data-tab="hs" id="tabHs">해설</button>
       <button class="tab" data-tab="log" id="tabLog">진행 기록</button>
       <div class="grow"></div>
       <label class="ver" data-for="sd" hidden><span>구조</span><select id="svSel"></select></label>
       <label class="ver" data-for="pw pr" hidden><span>지문</span><select id="pvSel"></select></label>
       <label class="ver" data-for="iw ir" hidden><span>문항</span><select id="ivSel"></select></label>
+      <label class="ver" data-for="hs" hidden><span>해설</span><select id="hvSel"></select></label>
     </div>
     <div class="panes">
       <div class="pane desk on" id="paneView">
@@ -166,6 +168,18 @@
         <div class="pane-bar"><span class="pb-k">지침</span><span class="pb-file" data-meta="fr">최종검토자.md</span><div class="grow"></div>
           <button class="btn btn-sm btn-guide" data-guide="fr">✎ 최종 검토 지침 수정</button></div>
         <div class="doc-body" id="bodyFr"></div>
+      </div>
+      <div class="pane doc" id="paneHs">
+        <div class="pane-bar">
+          <div class="seg" id="hsSeg" role="tablist">
+            <button class="on" data-seg="w">해설 원고</button>
+            <button data-seg="r">해설 검토 <span class="seg-v" id="hsVerdict"></span></button>
+          </div>
+          <span class="pb-file" data-meta="hw">해설작성자.md</span>
+          <div class="grow"></div>
+          <button class="btn btn-sm btn-line" data-guide="hr" title="해설검토자.md — 선지마다 직접 풀어 보고 해설의 인용·추론·판정을 대조하는 기준">해설 검토 지침</button>
+          <button class="btn btn-sm btn-guide" data-guide="hw" title="해설작성자.md — 회사 해설지 문체(지문 해설·문단별 핵심·정답/오답 해설)">✎ 해설 작성 지침 수정</button></div>
+        <div class="doc-body" id="bodyHs"></div>
       </div>
       <div class="pane log" id="paneLog"><pre id="logText"></pre></div>
     </div>
@@ -254,13 +268,20 @@
     <h3>한글 파일 추출</h3>
     <p class="ex-src" id="exSrc"></p>
     <div class="ex-form">
-      <label class="field"><span>양식</span><input value="OMEGA 독서 문제지 (프로그램 내장 · TR)" disabled></label>
+      <div class="field"><span>무엇을</span>
+        <div class="seg ex-kind" id="exKind" role="tablist">
+          <button class="on" data-kind="q">문제지</button>
+          <button data-kind="hs">해설지</button>
+        </div>
+        <small class="ex-tpl" id="exTpl">OMEGA 독서 문제지 양식 (프로그램 내장 · TR)</small>
+      </div>
       <label class="field"><span>표지 문구</span><input id="exCover" spellcheck="false"></label>
       <div class="ex-row">
         <label class="field"><span>첫 문항 번호</span><input id="exStart" type="number" min="1" max="99" value="1"></label>
-        <label class="field"><span>문항 사이 빈 줄</span><input id="exGap" type="number" min="0" max="12" value="2"></label>
+        <label class="field" id="exGapF"><span>문항 사이 빈 줄</span><input id="exGap" type="number" min="0" max="12" value="2"></label>
       </div>
-      <p class="hint">세트 머리 [n~m]과 문항 번호는 문항 수와 첫 번호에 맞춰 자동으로 매겨집니다. 지문에 [A] 구간이 있으면 줄 위치를 재서 대괄호를 맞추느라 한글이 서너 번 실행됩니다(10초 안팎). 결과는 작업 폴더의 ‘파일추출’ 폴더에 새 파일로 저장됩니다(이전 파일은 덮어쓰지 않음).</p>
+      <p class="hint" id="exHintH" hidden>세트 머리 [n~m]과 문항 번호는 첫 번호에 맞춰 자동으로 매겨집니다. 회사 해설지 양식(지문 해설 틀·문단별 핵심·문항별 출제 의도/정답·오답 해설)에 그대로 들어가며, 【참고 의견】은 넣지 않습니다. 결과는 작업 폴더의 ‘파일추출’ 폴더에 새 파일로 저장됩니다(이전 파일은 덮어쓰지 않음).</p>
+      <p class="hint" id="exHintQ">세트 머리 [n~m]과 문항 번호는 문항 수와 첫 번호에 맞춰 자동으로 매겨집니다. 지문에 [A] 구간이 있으면 줄 위치를 재서 대괄호를 맞추느라 한글이 서너 번 실행됩니다(10초 안팎). 결과는 작업 폴더의 ‘파일추출’ 폴더에 새 파일로 저장됩니다(이전 파일은 덮어쓰지 않음).</p>
     </div>
     <div class="ex-status" id="exStatus" hidden></div>
     <div class="modal-btns">

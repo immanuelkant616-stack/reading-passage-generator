@@ -1,0 +1,1051 @@
+{
+ "version": 1,
+ "project_id": "32bdd9e9-061b-48aa-8db0-71b1ca51ba47",
+ "source": "해설지_샘플_국어_261209.hwp",
+ "pages": [
+  {
+   "section": 1,
+   "paper": "A4",
+   "paper_mm": [
+    210.0,
+    297.0
+   ],
+   "landscape": false,
+   "margins_mm": {
+    "top": 15.0,
+    "bottom": 11.0,
+    "left": 20.0,
+    "right": 15.0,
+    "header": 0.0,
+    "footer": 8.0,
+    "gutter": 0.0
+   },
+   "columns": 2,
+   "column_gap_mm": 11.0,
+   "master_pages": 2
+  }
+ ],
+ "fonts": [
+  {
+   "name": "Pretendard Light",
+   "share": 90.8
+  },
+  {
+   "name": "Pretendard SemiBold",
+   "share": 6.3
+  },
+  {
+   "name": "Pretendard Medium",
+   "share": 2.3
+  },
+  {
+   "name": "Pretendard ExtraBold",
+   "share": 0.6
+  }
+ ],
+ "objects": {
+  "tables": 26,
+  "pictures": 1,
+  "equations": 0,
+  "textboxes": 0,
+  "footnotes": 0,
+  "headers_footers": 0,
+  "master_pages": 2
+ },
+ "paragraph_styles": [
+  {
+   "role": "① 목록",
+   "place": "본문",
+   "example": "P0138",
+   "examples": [
+    "P0138",
+    "P0139",
+    "P0140"
+   ],
+   "count": 17,
+   "sample": "① (가)의 1문단에 따르면 크립키는 바로 그 재료로부터 만들어…",
+   "style": "! 해설 ①②③",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "indent_pt": -13.6
+  },
+  {
+   "role": "본문",
+   "place": "본문",
+   "example": "P0104",
+   "examples": [
+    "P0104",
+    "P0135",
+    "P0137"
+   ],
+   "count": 11,
+   "sample": "| 문항 해설 |",
+   "style": "! 출제의도 해설",
+   "font": "Pretendard SemiBold 9pt 굵게 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "space_before_pt": 10.0,
+   "space_after_pt": 4.0
+  },
+  {
+   "role": "본문",
+   "place": "본문",
+   "example": "P0027",
+   "examples": [
+    "P0027",
+    "P0042",
+    "P0044"
+   ],
+   "count": 10,
+   "sample": "1·2문단 기원 본질주의 : 인공물의 기원은 재료인가, 의도인가",
+   "style": "! 해설",
+   "font": "Pretendard SemiBold 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "space_before_pt": 5.0
+  },
+  {
+   "role": "- 목록",
+   "place": "본문",
+   "example": "P0043",
+   "examples": [
+    "P0043",
+    "P0063",
+    "P0064"
+   ],
+   "count": 10,
+   "sample": "- 기원 본질주의 = 직관에 호소 ⇒ ‘철학이 실제 세계를 탐구…",
+   "style": "! 지문해설-내용",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "indent_pt": -8.0,
+   "left_pt": 5.0,
+   "right_pt": 5.0
+  },
+  {
+   "role": "본문",
+   "place": "본문",
+   "example": "P0025",
+   "examples": [
+    "P0025",
+    "P0102",
+    "P0184"
+   ],
+   "count": 6,
+   "sample": "| 문단별 핵심 |",
+   "style": "! 출제의도 해설",
+   "font": "Pretendard SemiBold 9pt 굵게 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "space_after_pt": 4.0
+  },
+  {
+   "role": "(가) 목록",
+   "place": "본문",
+   "example": "P0026",
+   "examples": [
+    "P0026",
+    "P0061",
+    "P0325"
+   ],
+   "count": 4,
+   "sample": "(가) 인공물의 본질에 관한 세 견해",
+   "style": "! 해설",
+   "font": "Pretendard SemiBold 9.5pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "space_before_pt": 8.0,
+   "space_after_pt": 1.0
+  },
+  {
+   "role": "본문",
+   "place": "본문",
+   "example": "P0103",
+   "examples": [
+    "P0103",
+    "P0259",
+    "P0353"
+   ],
+   "count": 4,
+   "sample": "지문의 내용을 <보기>의 구체적 사례에 적용한다.",
+   "style": "! 출제의도",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%"
+  },
+  {
+   "role": "본문",
+   "place": "본문",
+   "example": "P0107",
+   "examples": [
+    "P0107",
+    "P0136",
+    "P0355"
+   ],
+   "count": 4,
+   "sample": "각 견해가 본질을 판단할 때 무엇을 보는지를 기준으로 <보기>의…",
+   "style": "! 해설",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%"
+  },
+  {
+   "role": "본문",
+   "place": "본문",
+   "example": "P0041",
+   "examples": [
+    "P0041",
+    "P0060"
+   ],
+   "count": 2,
+   "sample": "→ 공통 전제 : 기원은 대상에 본질적 / 차이: 인공물에서 ‘…",
+   "style": "! 해설",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "indent_pt": -13.3
+  },
+  {
+   "role": "본문",
+   "place": "본문",
+   "example": "P0263",
+   "examples": [
+    "P0263",
+    "P0264"
+   ],
+   "count": 2,
+   "sample": "3문단에 따르면 대부분의 오존은 내리쬐는 자외선의 양이 가장 많…",
+   "style": "! 해설",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%"
+  },
+  {
+   "role": "본문",
+   "place": "본문",
+   "example": "P0080",
+   "examples": [
+    "P0080"
+   ],
+   "count": 1,
+   "sample": "→ 공통점 : 둘 다 기원(개체가 생겨나는 과정)이 본질과 연관…",
+   "style": "! 해설",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -6%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "indent_pt": -13.3
+  },
+  {
+   "role": "본문",
+   "place": "본문",
+   "example": "P0084",
+   "examples": [
+    "P0084"
+   ],
+   "count": 1,
+   "sample": "⇒ 결론(4문단) : ‘책상’에 속함 = 개념을 공유하는 공동체…",
+   "style": "! 지문해설-내용",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "indent_pt": -8.0,
+   "left_pt": 5.0,
+   "right_pt": 5.0
+  },
+  {
+   "role": "(가) 목록",
+   "place": "본문",
+   "example": "P0332",
+   "examples": [
+    "P0332"
+   ],
+   "count": 1,
+   "sample": "(다) 하수 처리 시설 유치를 주장하는 글",
+   "style": "!지문해설",
+   "font": "Pretendard SemiBold 9.5pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "space_before_pt": 8.0,
+   "space_after_pt": 1.0
+  },
+  {
+   "role": "상자 본문",
+   "place": "상자",
+   "example": "P0320",
+   "examples": [
+    "P0320",
+    "P0321",
+    "P0322"
+   ],
+   "count": 3,
+   "sample": "(가)는 자원이 한정적인 상황에서 합리적 선택을 하기 위해 만족…",
+   "style": "!지문해설",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%"
+  },
+  {
+   "role": "상자 본문",
+   "place": "상자",
+   "example": "P0015",
+   "examples": [
+    "P0015",
+    "P0016"
+   ],
+   "count": 2,
+   "sample": "수능특강 96쪽 「크립키의 기원 본질주의」",
+   "style": "바탕글",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "160%",
+   "space_before_pt": 2.0
+  },
+  {
+   "role": "상자 본문",
+   "place": "상자",
+   "example": "P0176",
+   "examples": [
+    "P0176",
+    "P0177"
+   ],
+   "count": 2,
+   "sample": "수능특강 211쪽 ｢CFC의 오존층 파괴와 오존 구멍 발견｣",
+   "style": "주목할 문항-내용",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%"
+  },
+  {
+   "role": "상자 본문",
+   "place": "상자",
+   "example": "P0014",
+   "examples": [
+    "P0014"
+   ],
+   "count": 1,
+   "sample": "EBS 연계",
+   "style": "바탕글",
+   "font": "Pretendard Light 9pt 밑줄 굵게 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "160%",
+   "space_before_pt": 2.0
+  },
+  {
+   "role": "상자 본문",
+   "place": "상자",
+   "example": "P0106",
+   "examples": [
+    "P0106"
+   ],
+   "count": 1,
+   "sample": "크립키와 에브나인, 밀리칸, (나)의 필자가 <보기>에서 A가 …",
+   "style": "! 해설",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%"
+  },
+  {
+   "role": "상자 본문",
+   "place": "상자",
+   "example": "P0175",
+   "examples": [
+    "P0175"
+   ],
+   "count": 1,
+   "sample": "EBS 연계",
+   "style": "바탕글",
+   "font": "Pretendard Light 9pt 밑줄 굵게 장평 98% 자간 -2%",
+   "align": "왼쪽",
+   "line_spacing": "160%",
+   "space_before_pt": 2.0
+  },
+  {
+   "role": "상자 본문",
+   "place": "상자",
+   "example": "P0262",
+   "examples": [
+    "P0262"
+   ],
+   "count": 1,
+   "sample": "<보기>는 1980년부터 2015년까지 각각 적도, 위도 30도…",
+   "style": "! 출제의도",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%"
+  },
+  {
+   "role": "상자 본문",
+   "place": "상자",
+   "example": "P0319",
+   "examples": [
+    "P0319"
+   ],
+   "count": 1,
+   "sample": "| 지문 해설 |",
+   "style": "! 출제의도 해설",
+   "font": "Pretendard Light 9pt 굵게 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%"
+  },
+  {
+   "role": "상자 본문",
+   "place": "상자",
+   "example": "P0324",
+   "examples": [
+    "P0324"
+   ],
+   "count": 1,
+   "sample": "→ 읽기 포인트 : (다)는, (나)의 딜레마 상황에서 (가)의…",
+   "style": "! 지문해설-내용",
+   "font": "Pretendard Medium 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "indent_pt": -9.8,
+   "left_pt": 5.0,
+   "right_pt": 5.0,
+   "space_after_pt": 2.0
+  },
+  {
+   "role": "상자 본문",
+   "place": "상자",
+   "example": "P0370",
+   "examples": [
+    "P0370"
+   ],
+   "count": 1,
+   "sample": "(다)의 [A] 부분은 예상 반론과 그에 대한 반박에 해당한다.…",
+   "style": "! 출제의도 해설",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%"
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0187",
+   "examples": [
+    "P0187",
+    "P0188",
+    "P0189"
+   ],
+   "count": 50,
+   "sample": "오존",
+   "style": "표내용",
+   "font": "Pretendard Light 8.5pt 장평 98% 자간 -2%",
+   "align": "가운데",
+   "line_spacing": "140%"
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0034",
+   "examples": [
+    "P0034",
+    "P0035",
+    "P0037"
+   ],
+   "count": 38,
+   "sample": "바로 그 재료",
+   "style": "바탕글",
+   "font": "Pretendard Light 8.5pt 장평 98% 자간 -2%",
+   "align": "가운데",
+   "line_spacing": "130%",
+   "space_before_pt": 2.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0030",
+   "examples": [
+    "P0030",
+    "P0031",
+    "P0032"
+   ],
+   "count": 30,
+   "sample": "크립키 (1문단)",
+   "style": "바탕글",
+   "font": "Pretendard Light 8.5pt 굵게 장평 98% 자간 -2%",
+   "align": "가운데",
+   "line_spacing": "130%",
+   "space_before_pt": 2.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0100",
+   "examples": [
+    "P0100",
+    "P0256",
+    "P0350"
+   ],
+   "count": 4,
+   "sample": "5",
+   "style": "! 문제번호",
+   "font": "Pretendard SemiBold 22pt 장평 95% 자간 -1%",
+   "align": "왼쪽",
+   "line_spacing": "120%"
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0101",
+   "examples": [
+    "P0101",
+    "P0257",
+    "P0351"
+   ],
+   "count": 4,
+   "sample": "정답 ⑤",
+   "style": "! 정답동글",
+   "font": "Pretendard Medium 9pt 장평 95% 자간 -2%",
+   "align": "오른쪽",
+   "line_spacing": "120%"
+  },
+  {
+   "role": "표 칸 - 목록",
+   "place": "표 칸",
+   "example": "P0339",
+   "examples": [
+    "P0339",
+    "P0340",
+    "P0342"
+   ],
+   "count": 4,
+   "sample": "- △△ 기관 연구 보고서: 지역 주민 소득이 증가한다.",
+   "style": "바탕글",
+   "font": "Pretendard Light 8.5pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "130%",
+   "indent_pt": -8.0,
+   "space_before_pt": 2.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0009",
+   "examples": [
+    "P0009",
+    "P0171",
+    "P0317"
+   ],
+   "count": 3,
+   "sample": "인문",
+   "style": "! 묶음번호-제목",
+   "font": "Pretendard ExtraBold 20pt 굵게 자간 -3%",
+   "align": "왼쪽",
+   "line_spacing": "120%"
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0004",
+   "examples": [
+    "P0004",
+    "P0005"
+   ],
+   "count": 2,
+   "sample": "OMEGA",
+   "style": "! 타이틀",
+   "font": "Pretendard Medium 27pt 글자색 #FFFFFF 장평 95% 자간 -3%",
+   "align": "왼쪽",
+   "line_spacing": "120%",
+   "left_pt": 9.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0008",
+   "examples": [
+    "P0008",
+    "P0170"
+   ],
+   "count": 2,
+   "sample": "[1~6]",
+   "style": "! 묶음번호",
+   "font": "Pretendard SemiBold 22pt 장평 95% 자간 -1%",
+   "align": "왼쪽",
+   "line_spacing": "120%",
+   "left_pt": -1.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0019",
+   "examples": [
+    "P0019",
+    "P0180"
+   ],
+   "count": 2,
+   "sample": "지문 해설",
+   "style": "!지문해설",
+   "font": "Pretendard SemiBold 9pt 밑줄 자간 -5%",
+   "align": "왼쪽",
+   "line_spacing": "120%",
+   "left_pt": 5.0,
+   "space_after_pt": 8.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0021",
+   "examples": [
+    "P0021",
+    "P0022"
+   ],
+   "count": 2,
+   "sample": "(가)는 인공물의 본질을 기원으로 설명하는 크립키와 에브나인의 …",
+   "style": "! 지문해설-내용",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "left_pt": 5.0,
+   "right_pt": 5.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0012",
+   "examples": [
+    "P0012"
+   ],
+   "count": 1,
+   "sample": "기원 본질주의와 인공물의 본질",
+   "style": "! 묶음번호 - 세부영역",
+   "font": "Pretendard ExtraBold 11pt 굵게 자간 -3%",
+   "align": "왼쪽",
+   "line_spacing": "120%"
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0020",
+   "examples": [
+    "P0020"
+   ],
+   "count": 1,
+   "sample": "(가)의 논의를 (나)가 하나로 묶어 반박하는 구조",
+   "style": "! 지문해설-내용",
+   "font": "Pretendard SemiBold 9.5pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "left_pt": 5.0,
+   "right_pt": 5.0,
+   "space_after_pt": 4.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0024",
+   "examples": [
+    "P0024"
+   ],
+   "count": 1,
+   "sample": "→ 읽기 포인트 : (가)에서 기원 본질주의를 비판한 밀리칸도 …",
+   "style": "! 지문해설-내용",
+   "font": "Pretendard Medium 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "indent_pt": -9.8,
+   "left_pt": 5.0,
+   "right_pt": 5.0,
+   "space_after_pt": 2.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0173",
+   "examples": [
+    "P0173"
+   ],
+   "count": 1,
+   "sample": "오존층의 자외선 흡수 원리와 오존층 파괴 방지 협약",
+   "style": "! 묶음번호 - EBS 연계",
+   "font": "Pretendard ExtraBold 11pt 굵게 자간 -3%",
+   "align": "가운데",
+   "line_spacing": "120%"
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0181",
+   "examples": [
+    "P0181"
+   ],
+   "count": 1,
+   "sample": "이 글은 1문단에서 오존층의 생성 과정과 역할을 소개한 뒤, 2…",
+   "style": "! 지문해설-내용",
+   "font": "Pretendard Light 9pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "indent_pt": 0.2,
+   "left_pt": 4.8,
+   "right_pt": 5.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0183",
+   "examples": [
+    "P0183"
+   ],
+   "count": 1,
+   "sample": "→ 읽기 포인트 : 1-3문단에서 오존층의 역할, 채프먼 기작과…",
+   "style": "! 지문해설-내용",
+   "font": "Pretendard Light 9pt 굵게 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "170%",
+   "indent_pt": -9.8,
+   "left_pt": 5.0,
+   "right_pt": 5.0,
+   "space_after_pt": 2.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0316",
+   "examples": [
+    "P0316"
+   ],
+   "count": 1,
+   "sample": "[24~27]",
+   "style": "! 묶음번호",
+   "font": "Pretendard SemiBold 22pt 장평 95% 자간 -1%",
+   "align": "왼쪽",
+   "line_spacing": "120%",
+   "left_pt": -1.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0335",
+   "examples": [
+    "P0335"
+   ],
+   "count": 1,
+   "sample": "○○ 부지에 하수 처리 시설을 유치해야 한다.",
+   "style": "! 지문해설-내용",
+   "font": "Pretendard Light 8.5pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "130%",
+   "indent_pt": -8.0,
+   "space_before_pt": 2.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0337",
+   "examples": [
+    "P0337"
+   ],
+   "count": 1,
+   "sample": "하수 처리 시설을 유치하는 것이 합리적 선택이기 때문이다.",
+   "style": "! 지문해설-내용",
+   "font": "Pretendard Light 8.5pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "130%",
+   "space_before_pt": 2.0
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0372",
+   "examples": [
+    "P0372"
+   ],
+   "count": 1,
+   "sample": "절차적 합리성",
+   "style": "표내용",
+   "font": "Pretendard Light 8.5pt 굵게 장평 98% 자간 -2%",
+   "align": "가운데",
+   "line_spacing": "140%"
+  },
+  {
+   "role": "표 칸 본문",
+   "place": "표 칸",
+   "example": "P0373",
+   "examples": [
+    "P0373"
+   ],
+   "count": 1,
+   "sample": "대안들의 내용적 합리성 판단이 어려운 경우, 일정한 형식적 절차…",
+   "style": "표내용",
+   "font": "Pretendard Light 8.5pt 장평 98% 자간 -2%",
+   "align": "양쪽",
+   "line_spacing": "140%"
+  }
+ ],
+ "tables": [
+  {
+   "id": "T0001",
+   "kind": "표",
+   "rows": 2,
+   "cols": 1,
+   "width_mm": 82.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "OMEGA"
+  },
+  {
+   "id": "T0002",
+   "kind": "표",
+   "rows": 2,
+   "cols": 2,
+   "width_mm": 81.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "[1~6]"
+  },
+  {
+   "id": "T0003",
+   "kind": "상자",
+   "rows": 1,
+   "cols": 1,
+   "width_mm": 81.6,
+   "inline": true,
+   "place": "본문",
+   "sample": "EBS 연계"
+  },
+  {
+   "id": "T0004",
+   "kind": "틀 표",
+   "rows": 2,
+   "cols": 1,
+   "width_mm": 82.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "지문 해설"
+  },
+  {
+   "id": "T0005",
+   "kind": "표",
+   "rows": 3,
+   "cols": 3,
+   "width_mm": 81.6,
+   "inline": true,
+   "place": "본문",
+   "sample": "크립키 (1문단)"
+  },
+  {
+   "id": "T0006",
+   "kind": "표",
+   "rows": 3,
+   "cols": 3,
+   "width_mm": 81.6,
+   "inline": true,
+   "place": "본문",
+   "sample": "고유 기능"
+  },
+  {
+   "id": "T0007",
+   "kind": "표",
+   "rows": 3,
+   "cols": 3,
+   "width_mm": 81.6,
+   "inline": true,
+   "place": "본문",
+   "sample": "(나)"
+  },
+  {
+   "id": "T0008",
+   "kind": "표",
+   "rows": 1,
+   "cols": 2,
+   "width_mm": 82.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "5"
+  },
+  {
+   "id": "T0009",
+   "kind": "상자",
+   "rows": 1,
+   "cols": 1,
+   "width_mm": 82.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "크립키와 에브나인, 밀리칸, (나)의 필자가 <보기>에서 A가 …"
+  },
+  {
+   "id": "T0010",
+   "kind": "표",
+   "rows": 5,
+   "cols": 3,
+   "width_mm": 81.6,
+   "inline": true,
+   "place": "본문",
+   "sample": "판단 기준"
+  },
+  {
+   "id": "T0011",
+   "kind": "합친 칸 표",
+   "rows": 2,
+   "cols": 2,
+   "width_mm": 81.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "[10~13]"
+  },
+  {
+   "id": "T0012",
+   "kind": "상자",
+   "rows": 1,
+   "cols": 1,
+   "width_mm": 81.6,
+   "inline": true,
+   "place": "본문",
+   "sample": "EBS 연계"
+  },
+  {
+   "id": "T0013",
+   "kind": "표",
+   "rows": 2,
+   "cols": 1,
+   "width_mm": 82.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "지문 해설"
+  },
+  {
+   "id": "T0014",
+   "kind": "표",
+   "rows": 3,
+   "cols": 2,
+   "width_mm": 81.5,
+   "inline": true,
+   "place": "본문",
+   "sample": "오존"
+  },
+  {
+   "id": "T0015",
+   "kind": "합친 칸 표",
+   "rows": 6,
+   "cols": 2,
+   "width_mm": 81.5,
+   "inline": true,
+   "place": "본문",
+   "sample": "채프먼 기작"
+  },
+  {
+   "id": "T0016",
+   "kind": "합친 칸 표",
+   "rows": 5,
+   "cols": 2,
+   "width_mm": 81.5,
+   "inline": true,
+   "place": "본문",
+   "sample": "CFC의 오존층 파괴"
+  },
+  {
+   "id": "T0017",
+   "kind": "표",
+   "rows": 1,
+   "cols": 2,
+   "width_mm": 82.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "13"
+  },
+  {
+   "id": "T0018",
+   "kind": "상자",
+   "rows": 1,
+   "cols": 1,
+   "width_mm": 82.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "<보기>는 1980년부터 2015년까지 각각 적도, 위도 30도…"
+  },
+  {
+   "id": "T0019",
+   "kind": "표",
+   "rows": 4,
+   "cols": 4,
+   "width_mm": 81.6,
+   "inline": true,
+   "place": "본문",
+   "sample": "구분"
+  },
+  {
+   "id": "T0020",
+   "kind": "표",
+   "rows": 1,
+   "cols": 2,
+   "width_mm": 82.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "[24~27]"
+  },
+  {
+   "id": "T0021",
+   "kind": "상자",
+   "rows": 1,
+   "cols": 1,
+   "width_mm": 82.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "| 지문 해설 |"
+  },
+  {
+   "id": "T0022",
+   "kind": "표",
+   "rows": 4,
+   "cols": 2,
+   "width_mm": 81.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "주장"
+  },
+  {
+   "id": "T0023",
+   "kind": "표",
+   "rows": 1,
+   "cols": 2,
+   "width_mm": 82.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "25"
+  },
+  {
+   "id": "T0024",
+   "kind": "표",
+   "rows": 1,
+   "cols": 2,
+   "width_mm": 82.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "27"
+  },
+  {
+   "id": "T0025",
+   "kind": "상자",
+   "rows": 1,
+   "cols": 1,
+   "width_mm": 82.0,
+   "inline": true,
+   "place": "본문",
+   "sample": "(다)의 [A] 부분은 예상 반론과 그에 대한 반박에 해당한다.…"
+  },
+  {
+   "id": "T0026",
+   "kind": "합친 칸 표",
+   "rows": 3,
+   "cols": 2,
+   "width_mm": 81.1,
+   "inline": true,
+   "place": "본문",
+   "sample": "절차적 합리성"
+  }
+ ],
+ "char_classes": {
+  "c7": "Pretendard SemiBold 22pt 장평 95% 자간 -1%",
+  "c11": "Pretendard Light 9pt 장평 98% 자간 -2%",
+  "c16": "Pretendard Medium 9pt 장평 98% 자간 -2%",
+  "c18": "Pretendard SemiBold 9pt 밑줄 자간 -5%"
+ },
+ "manuscript": {
+  "tables": 26,
+  "paragraphs": 203
+ }
+}

@@ -14,6 +14,7 @@ TR만으로는 안 되던 것을 여기서 마저 한다.
 
 사용:
   py -3 파일추출.py --job <작업 폴더> [--start 1] [--cover "2028학년도 OMEGA 모의고사 문제지 1회"] [--gap 2]
+  py -3 파일추출.py --job <작업 폴더> --kind hs [--start 1] [--cover "국어 영역 1회 해설"]   → 해설지 (해설지추출.py)
 결과: <작업 폴더>\\파일추출\\<이름>_문제지.hwp (+ 같은 이름 .pdf, 원고.md, 상태.json)
 원본 양식·기존 파일은 덮어쓰지 않는다.
 """
@@ -919,11 +920,20 @@ def main():
     ap.add_argument("--start", type=int, default=1, help="첫 문항 번호")
     ap.add_argument("--cover", default="", help="표지 문구")
     ap.add_argument("--gap", type=int, default=2, help="문항 사이 빈 줄 수")
+    ap.add_argument("--kind", choices=["q", "hs"], default="q", help="q = 문제지, hs = 해설지(해설지추출.py)")
     a = ap.parse_args()
     a.start = max(1, min(99, a.start))
     a.gap = max(0, min(12, a.gap))
     try:
-        run(a)
+        if a.kind == "hs":
+            # 서버는 py -I로 부르므로(스크립트 폴더가 sys.path에 없음) 파일 경로로 읽는다
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("해설지추출", HERE / "해설지추출.py")
+            hs = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(hs)
+            hs.run(a, sys.modules[__name__])
+        else:
+            run(a)
     except Exception as e:  # 화면에 이유를 보여 준다
         msg = str(e) or e.__class__.__name__
         if STATE["path"]:
