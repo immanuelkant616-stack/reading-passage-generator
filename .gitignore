@@ -29,4 +29,12 @@ venv/
 *.pem
 *.key
 
+# 설치 패키지와 대상 PC의 실행 환경
+/dist/
+/setup/manifest.json
+/.install-state.json
+/.setup-backups/
+/설치점검.json
+/TR엔진/tr_lib/
+
 # 양식/OMEGA_독서/.tr/은 실행 필수 자료이므로 제외하지 않는다.

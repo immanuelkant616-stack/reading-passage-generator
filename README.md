@@ -37,6 +37,16 @@
 
 ## 시작하기
 
+다른 Windows PC에 설치하려면 **[설치 안내](INSTALL.txt)**를 참고하세요. 제공된 설치 ZIP 전체를 압축 해제하고 `Install.cmd`를 두 번 클릭하면 파일 복사·환경 점검·바로가기 생성을 진행합니다. 누락된 Python·Claude CLI와 선택적 PyMuPDF 설치를 요청할 수 있습니다. Claude 로그인과 한컴 한글 설치는 대상 PC에서 직접 진행합니다.
+
+배포용 ZIP은 원본 저장소에서 다음 명령으로 만듭니다. 생성된 ZIP과 `.sha256` 파일은 `dist/`에 저장되며 Git에는 포함하지 않습니다.
+
+```powershell
+py -3 tools\build_installer.py --output dist\DokseoSetup-Windows.zip
+```
+
+설치 파일은 허용된 소스·지침·양식만 묶고 SHA-256 목록으로 복사 전 무결성을 확인합니다. 설치 대상의 기존 결과·기출·사용자 지침을 보존하고 프로그램 파일 교체 시 백업합니다. 아래는 소스 폴더에서 직접 실행하는 방법입니다.
+
 1. 저장소를 내려받고 Claude CLI가 로그인된 상태에서 `claude` 명령을 사용할 수 있는지 확인합니다.
 2. 저장소 폴더에서 다음 명령을 실행합니다.
 
@@ -122,6 +132,10 @@ py -3 파일추출.py --job "결과\작업폴더" --kind hs --start 1 --cover "�
 | `ui.ps1` | 별도의 Windows Forms 화면; 현재 시작 경로는 웹 화면 |
 | `docs/ANALYSIS.md` | 구조 분석, 제한 사항과 검증 기록 |
 | `CHANGELOG.md` | 날짜별 기능 변경 기록 |
+| `Install.cmd`·`setup/` | 다른 PC용 설치·환경 점검·Claude 로그인 도구 |
+| `INSTALL.txt` | 설치·로그인·재설치·문제 해결 안내 |
+| `tools/build_installer.py` | 배포 ZIP과 SHA-256 파일 생성 |
+| `tests/test_installer.py` | 임시 폴더 기반 설치 통합 검사 |
 
 ## 보존 범위와 확인된 제한
 
