@@ -9,6 +9,7 @@
 - 파일 구조: '지문' 제목 아래 (가)·(나) 소제목과 문단, '문항' 제목 아래 'N번' 소제목 또는 'N. 발문' 줄,
   <보기>, ①~⑤ 선지(한 문단에 이어 써도 나눔), 선지 표(선택지 | ⓐ | ⓑ).
 - 원본 파일은 읽기만 한다.
+- 프로그램에 내장한 세트(기출\\내장, 예: 2028 예시문항 독서·작문 (가)(나)(다))는 기출 폴더와 상관없이 늘 함께 넣는다.
 """
 import argparse
 import hashlib
@@ -21,7 +22,8 @@ import zipfile
 import xml.etree.ElementTree as ET
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-AREAS = ("인문", "사회", "과학")
+AREAS = ("인문", "사회", "과학", "독서·작문")
+BUILTIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "기출", "내장")
 CIRCLED = "①②③④⑤"
 EXAM_ORDER = {"06": 1, "09": 2, "11": 3, "예시": 4}
 
@@ -177,7 +179,10 @@ def parse_set(blocks, fname):
                 new_item(int(m.group(1)))
                 continue
             m = re.match(r"^(\d{1,2})\s*[.．]\s*(.+)$", t)
-            if m and (item is None or item["options"] or mode == "stem" and not item["stem"]):
+            # 선지가 ①~⑤ 표지로 글(질문 목록·표) 속에 있는 문항 다음에 오는 다음 번호도 새 문항
+            boxed = item is not None and not item["options"] and m and int(m.group(1)) == item["no"] + 1 \
+                and all(any(c in ln for ln in item["lines"]) for c in CIRCLED)
+            if m and (item is None or item["options"] or boxed or mode == "stem" and not item["stem"]):
                 if item is not None and mode == "stem" and not item["stem"]:
                     item["no"], item["stem"], mode = int(m.group(1)), m.group(2).strip(), "lines"
                 else:
@@ -246,7 +251,7 @@ def parse_set(blocks, fname):
 # ---------------------------------------------------------------- 이름·정렬
 def file_meta(fname, folder_area):
     stem = re.sub(r"(\.md)?\.(docx|md)$", "", fname, flags=re.I)
-    m = re.match(r"^(\d{4})\.(\d{2}|예시)_(인문|사회|과학)_(.+)$", stem)
+    m = re.match(r"^(\d{4})\.(\d{2}|예시)_(인문|사회|과학|독서·작문)_(.+)$", stem)
     year, mon, area, topic = (m.group(1), m.group(2), m.group(3), m.group(4)) if m else ("", "", "", stem)
     area = folder_area or area
     if not area:
@@ -265,17 +270,23 @@ def set_text(s):
     return "\n".join(p)
 
 
+def roots(src):
+    """읽을 폴더: 기출 폴더(있으면) + 내장 세트 폴더(있으면)."""
+    return [r for r in (src, BUILTIN) if r and os.path.isdir(r)]
+
+
 def build(src):
     files = []
-    for dirpath, _, names in os.walk(src):
-        rel = os.path.relpath(dirpath, src)
-        top = rel.split(os.sep)[0] if rel != "." else ""
-        for n in names:
-            if n.startswith("~$") or not re.search(r"\.(docx|md)$", n, re.I):
-                continue
-            files.append((os.path.join(dirpath, n), n, top if top in AREAS else ""))
+    for base in roots(src):
+        for dirpath, _, names in os.walk(base):
+            rel = os.path.relpath(dirpath, base)
+            top = rel.split(os.sep)[0] if rel != "." else ""
+            for n in names:
+                if n.startswith("~$") or not re.search(r"\.(docx|md)$", n, re.I):
+                    continue
+                files.append((os.path.join(dirpath, n), n, top if top in AREAS else "", base))
     sets, problems = [], []
-    for path, name, folder_area in files:
+    for path, name, folder_area, base in files:
         try:
             blocks = docx_blocks(path) if name.lower().endswith(".docx") else md_blocks(path)
             info = parse_set(blocks, name)
@@ -290,7 +301,7 @@ def build(src):
         sid = hashlib.md5(stem.encode("utf-8")).hexdigest()[:10]
         label = f"{year}학년도 {exam}" if year else stem
         sets.append({
-            "id": sid, "file": os.path.relpath(path, src), "area": area, "year": year, "mon": mon,
+            "id": sid, "file": ("내장\\" if base == BUILTIN else "") + os.path.relpath(path, base), "area": area, "year": year, "mon": mon,
             "exam": exam, "label": label, "numbers": nums, "topic": info["topic"] or topic,
             "title": info["title"], "chars": chars,
             "groups": info["groups"], "items": info["items"], "warnings": info["warnings"],
@@ -304,12 +315,13 @@ def build(src):
 def signature(src):
     """폴더가 바뀌었는지 볼 값: 파일 수 + 가장 늦은 수정 시각 (server.ps1도 같은 방식으로 셈)."""
     n, latest = 0, 0
-    for dirpath, _, names in os.walk(src):
-        for name in names:
-            if name.startswith("~$") or not re.search(r"\.(docx|md)$", name, re.I):
-                continue
-            n += 1
-            latest = max(latest, int(os.path.getmtime(os.path.join(dirpath, name))))
+    for base in roots(src):
+        for dirpath, _, names in os.walk(base):
+            for name in names:
+                if name.startswith("~$") or not re.search(r"\.(docx|md)$", name, re.I):
+                    continue
+                n += 1
+                latest = max(latest, int(os.path.getmtime(os.path.join(dirpath, name))))
     return f"{n}|{latest}"
 
 
@@ -318,7 +330,7 @@ def main():
     ap.add_argument("--src", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
-    if not os.path.isdir(a.src):
+    if not roots(a.src):
         print(json.dumps({"ok": False, "error": f"기출 폴더가 없습니다: {a.src}"}, ensure_ascii=False))
         sys.exit(1)
     sets, problems = build(a.src)

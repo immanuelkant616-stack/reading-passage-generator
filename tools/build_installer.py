@@ -9,20 +9,21 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = ['구조설계자.md', '집필자_구조검토.md', '집필자.md', '검토자.md',
          '문항제작자.md', '문항풀이자.md', '문항검토자.md', '최종검토자.md',
-         '해설작성자.md', '해설검토자.md']
+         '해설작성자.md', '해설검토자.md', '문장검토자.md',
+         '자료요약자.md', '자료조사자.md']
 
 
 def build(output):
     names = ['Install.cmd', 'INSTALL.txt', 'README.md', 'CHANGELOG.md',
-             '열기.ps1', 'server.ps1', 'loop.ps1', 'ui.ps1', '기출색인.py',
-             '파일추출.py', '해설지추출.py', 'setup/install.ps1', 'setup/claude-login.ps1'] + ROLES
+             '열기.ps1', 'server.ps1', 'loop.ps1', 'rewind.ps1', 'ui.ps1', '기출색인.py', '첨부읽기.py',
+             '파일추출.py', '해설지추출.py', '양식분석.py', '맞춤법점검.py', '맞춤법/규칙.tsv', '맞춤법/내규칙.txt', 'setup/install.ps1', 'setup/claude-login.ps1', 'setup/gemini-login.ps1', '대화상대.md'] + ROLES
     names += ['지침백업/기본/' + name for name in ROLES]
+    names.append('지침백업/기본/맞춤법/내규칙.txt')
     for folder, extensions in [('TR엔진', {'.py', '.ps1'}), ('화면', {'.html', '.css', '.js', '.ico', '.png'})]:
         names += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / folder).iterdir())
                   if p.is_file() and p.suffix in extensions]
-    for folder in ['양식/OMEGA_독서', '양식/해설지']:
-        names += [folder + '/' + name for name in ['원고.md', '양식프로필.json', '원본보기.pdf',
-                  '.tr/project.json', '.tr/source.xml', '.tr/manuscript.md', '.tr/original.hwp']]
+    # 프로그램에 내장한 기출 세트(예: 2028 예시문항 독서·작문) — 기출 폴더가 없는 PC에서도 '기출에서 고르기'에 보인다
+    names += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / '기출' / '내장').rglob('*.md'))]
     names = sorted(set(names))
     try:
         revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
@@ -41,7 +42,7 @@ def build(output):
             data = data.decode('utf-8-sig').replace('\r\n', '\n').replace('\n', '\r\n').encode('utf-8')
         contents[name] = data
         files.append({'path': name, 'sha256': hashlib.sha256(data).hexdigest(),
-                      'preserve': name in ROLES or name.startswith('지침백업/기본/')})
+                      'preserve': name in ROLES or name.startswith('지침백업/기본/') or name == '맞춤법/내규칙.txt'})
     manifest = {'format': 1, 'package': 'dokseo-windows-setup', 'sourceRevision': revision,
                 'files': files}
     output = Path(output).resolve()

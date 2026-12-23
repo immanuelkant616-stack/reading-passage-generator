@@ -20,7 +20,7 @@
     <select id="jobSel"></select>
   </label>
   <button id="btnNew" class="btn btn-navy">＋ 새 지문</button>
-  <button id="btnExport" class="btn btn-export" title="지문·문항을 OMEGA 독서 문제지 양식의 한글 파일로 만듭니다" disabled>⇩ 파일 추출</button>
+  <button id="btnExport" class="btn btn-export" title="지문·문항(문제지) 또는 해설(해설지)을 한글 파일로 만듭니다" disabled>⇩ 파일 추출</button>
   <button id="btnFolder" class="btn btn-line">결과 폴더 열기</button>
 </header>
 
@@ -31,14 +31,26 @@
 </nav>
 
 <main class="body">
+  <div class="left-tab" id="leftTab">
+    <button class="left-open" id="leftOpen" title="입력·실행 창을 펼칩니다 — 소재·필수 요구 사항·샘플·설정·시작"><span class="fx-tab-ic">›</span><span class="fx-tab-t">입력 · 실행</span></button>
+    <i class="left-dot" id="leftDot" hidden title="작업 중"></i>
+    <button class="left-mini" id="leftCont" title="이어서 하기">▶▶</button>
+    <button class="left-mini stop" id="leftStop" title="정지 (한 번 더 누르면 즉시 정지)">■</button>
+  </div>
   <section class="left">
     <div class="card input-card">
       <div class="card-head">
-        <b class="num">1</b><h2>이곳에 소재 입력</h2><div class="grow"></div>
+        <b class="num">1</b><h2>이곳에 소재 입력</h2><span class="opt-badge" id="topicOpt" hidden title="검토할 지문·문항을 넣었으므로 소재는 비워 둬도 됩니다">선택</span><div class="grow"></div>
         <button class="btn btn-sm btn-line" data-paste="topic">붙여넣기</button>
         <button class="btn btn-sm btn-ghost" data-clear="topic">지우기</button>
       </div>
-      <textarea id="topic" spellcheck="false" placeholder="예) 직관주의에 대한 반발로서 힐베르트의 형식주의&#10;쟁점·대립 축·꼭 들어갈 개념을 자유롭게 적어 주세요."></textarea>
+      <textarea id="topic" spellcheck="false" title="첫 줄이 작업 폴더 이름이 됩니다" placeholder="예) 직관주의에 대한 반발로서 힐베르트의 형식주의&#10;쟁점·대립 축·꼭 들어갈 개념을 자유롭게 적어 주세요."></textarea>
+      <div class="at-row" id="atRow">
+        <button class="at-add" id="atAdd" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5 12.2 19.3a5 5 0 0 1-7.1-7.1l8.1-8.1a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.7 1.7 0 0 1-2.4-2.4l7.3-7.3"/></svg><span>파일 첨부</span></button>
+        <span class="at-chip" id="atChip" hidden><b id="atName"></b><button id="atDel" type="button" aria-label="첨부 빼기" title="첨부 빼기">×</button></span>
+        <label class="at-link" id="atLink"><span>연계율</span><input id="atRatio" type="range" min="10" max="80" step="5" value="50" aria-label="연계율"><output id="atPct" for="atRatio">50%</output></label>
+        <input type="file" id="atFile" accept=".pdf,.hwp,.hwpx,.txt,.md" hidden>
+      </div>
       <p class="hint">첫 줄이 작업 폴더 이름이 됩니다.</p>
     </div>
     <div class="card input-card req-card">
@@ -53,11 +65,15 @@
     <div class="card input-card grow-card">
       <div class="card-head">
         <b class="num">3</b><h2>이곳에 샘플 입력</h2><div class="grow"></div>
-        <button class="btn btn-sm btn-guide" id="btnGichul" title="평가원 기출(인문·사회·과학)에서 지문과 문항을 클릭으로 골라 샘플을 만듭니다">기출에서 고르기</button>
+        <button class="btn btn-sm btn-guide" id="btnGichul" title="평가원 기출(인문·사회·과학·독서·작문)에서 지문과 문항을 클릭으로 골라 샘플을 만듭니다">기출에서 고르기</button>
         <button class="btn btn-sm btn-line" data-paste="sample">붙여넣기</button>
         <button class="btn btn-sm btn-ghost" data-clear="sample">지우기</button>
       </div>
       <textarea id="sample" spellcheck="false" placeholder="[기출에서 고르기]로 평가원 지문·문항을 고르거나, 참고할 지문을 직접 붙여 넣으세요. 문항까지 함께 넣어도 됩니다.&#10;지문의 문단 수·문단별 기능·전개 방향을 따르고(문장은 새로 씀), 문항은 문항 제작 단계부터 참고합니다."></textarea>
+      <div class="at-row">
+        <button class="at-add wide" id="atSample" type="button" title="지문과 문항이 담긴 파일을 넣으면 샘플에 바로 추가됩니다"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5 12.2 19.3a5 5 0 0 1-7.1-7.1l8.1-8.1a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.7 1.7 0 0 1-2.4-2.4l7.3-7.3"/></svg><span>파일 첨부</span></button>
+        <input type="file" id="atSampleFile" accept=".pdf,.hwp,.hwpx,.txt,.md" hidden>
+      </div>
       <p class="hint">문항까지 넣어도 됩니다 — 구조 설계·지문 집필에는 지문만 쓰고, 문항은 문항 제작부터 참고합니다. 비워 두면 일반 기출 수준으로 씁니다.</p>
     </div>
     <div class="card options">
@@ -67,11 +83,16 @@
           <option value="1">주제 통합형 (가)·(나) — 6문항</option>
           <option value="2">단일 다관점 비교형 — 3~4문항</option>
         </select></label>
+      <label class="field"><span>AI 엔진</span>
+        <select id="optProvider" title="Claude CLI 또는 Gemini(Antigravity CLI, Google 구독 계정) 중 사용할 엔진을 선택합니다.">
+          <option value="claude">Claude</option>
+          <option value="gemini">Gemini (Antigravity)</option>
+        </select></label>
       <label class="field"><span>모델</span>
         <select id="optModel">
           <option value="">기본 모델</option>
           <option value="opus">opus</option>
-          <option value="sonnet">sonnet</option>
+          <option value="sonnet">sonnet 5.6</option>
           <option value="haiku">haiku (시험용)</option>
         </select></label>
       <label class="field"><span>노력</span>
@@ -84,7 +105,20 @@
           <option value="max">최대 (max)</option>
         </select></label>
       <label class="field narrow"><span>단계별 최대 회차</span>
-        <input id="optMax" type="number" min="0" max="99" value="5" title="0이면 승인될 때까지 계속"></label>
+        <select id="optMax" title="∞: 최종 결과물이 나올 때까지 멈추지 않고 수정과 검토를 되풀이합니다">
+          <option value="0">∞</option>
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="3">3</option>
+          <option value="4">4</option>
+          <option value="5" selected>5</option>
+          <option value="6">6</option>
+          <option value="7">7</option>
+          <option value="8">8</option>
+          <option value="10">10</option>
+          <option value="15">15</option>
+          <option value="20">20</option>
+        </select></label>
     </div>
     <div class="actions">
       <button id="btnStart" class="btn btn-big btn-start"><span class="ico">▶</span>시작</button>
@@ -92,6 +126,7 @@
       <button id="btnStop" class="btn btn-big btn-stop"><span class="ico">■</span><span id="stopLabel">정지</span></button>
     </div>
     <p class="hint foot">정지: 지금 단계가 끝나면 멈춥니다. 한 번 더 누르면 즉시 멈춥니다. 창을 닫아도 작업은 계속되며, 다시 열면 이어서 볼 수 있습니다.</p>
+    <button class="left-close" id="leftClose" title="입력·실행 창을 닫습니다 — 지문·검토 화면을 넓게 봅니다(왼쪽 띠에서 다시 펼침)">‹</button>
   </section>
 
   <section class="viewer">
@@ -125,6 +160,7 @@
         <div class="view-bar">
           <span class="vb-note" id="vbNote"></span>
           <button class="btn btn-sm btn-ghost" id="btnImportClear" hidden title="넣어 둔 검토용 지문·문항을 지웁니다">넣은 세트 지우기</button>
+          <button class="btn btn-sm btn-line" id="btnRewind" hidden title="지금 어느 단계에 있든, 고른 단계부터 다시 만들거나 다시 검토받습니다(구조·지문·문항·최종 검토·해설)">↺ 단계 다시 하기</button>
           <button class="btn btn-sm btn-line" id="btnFinalReview" hidden title="최종본에 최종 검토만 다시 합니다(구조·지문·문항 기준 + 오타·비문)">최종 검토 요청</button>
           <button class="btn btn-sm btn-navy" id="btnEdit" disabled title="지문·문항을 직접 고칩니다">✎ 직접 수정</button>
         </div>
@@ -150,6 +186,7 @@
       </div>
       <div class="pane doc" id="panePr">
         <div class="pane-bar"><span class="pb-k">지침</span><span class="pb-file" data-meta="pr">검토자.md</span><div class="grow"></div>
+          <button class="btn btn-sm btn-line" data-guide="px" title="문장검토자.md — 지문 검토와 동시에 도는 문장 검토(오타·맞춤법·비문·중의)의 기준">문장 검토 지침</button>
           <button class="btn btn-sm btn-guide" data-guide="pr">✎ 지문 검토 지침 수정</button></div>
         <div class="doc-body" id="bodyPr"></div>
       </div>
@@ -161,6 +198,7 @@
       <div class="pane doc" id="paneIr">
         <div class="pane-bar"><span class="pb-k">지침</span><span class="pb-file" data-meta="ir">문항검토자.md</span><div class="grow"></div>
           <button class="btn btn-sm btn-line" data-guide="solve" title="문항검토 전에 정답·해설 없이 푸는 풀이자의 지침">블라인드 풀이 지침</button>
+          <button class="btn btn-sm btn-line" data-guide="px" title="문장검토자.md — 문항 검토와 동시에 도는 문장 검토(발문·선지·<보기>)의 기준">문장 검토 지침</button>
           <button class="btn btn-sm btn-guide" data-guide="ir">✎ 문항 검토 지침 수정</button></div>
         <div class="doc-body" id="bodyIr"></div>
       </div>
@@ -178,12 +216,25 @@
           <span class="pb-file" data-meta="hw">해설작성자.md</span>
           <div class="grow"></div>
           <button class="btn btn-sm btn-line" data-guide="hr" title="해설검토자.md — 선지마다 직접 풀어 보고 해설의 인용·추론·판정을 대조하는 기준">해설 검토 지침</button>
-          <button class="btn btn-sm btn-guide" data-guide="hw" title="해설작성자.md — 회사 해설지 문체(지문 해설·문단별 핵심·정답/오답 해설)">✎ 해설 작성 지침 수정</button></div>
+          <button class="btn btn-sm btn-guide" data-guide="hw" title="해설작성자.md — 해설 원고 문체(지문 해설·문단별 핵심·정답/오답 해설)">✎ 해설 작성 지침 수정</button></div>
         <div class="doc-body" id="bodyHs"></div>
       </div>
       <div class="pane log" id="paneLog"><pre id="logText"></pre></div>
     </div>
   </section>
+  <!-- 형식 검토: 오른쪽에 펼치고 닫는 창. [형식 검토]를 누르면 지금 '지문·문항'의 글을 문장 단위로 검토(Claude Sonnet·낮음 고정) -->
+  <aside class="fx-dock" id="fxDock">
+    <button class="fx-tab" id="fxTab" title="형식 검토 창을 펼칩니다 — 오타·맞춤법·띄어쓰기·비문·어색한 표현·중의적 표현"><span class="fx-tab-ic">‹</span><span class="fx-tab-t">형식 검토</span><i class="fx-tab-dot" id="fxDot" hidden></i></button>
+    <section class="fx-panel" id="fxPanel">
+      <div class="fx-head">
+        <div><b>형식 검토</b><small>오타·맞춤법·띄어쓰기·비문·어색한 표현·중의 · AI(Claude Sonnet 낮음) 또는 내장 검사(토큰 0)</small></div>
+        <div class="grow"></div>
+        <button class="btn btn-xs btn-ghost" data-guide="px" title="문장검토자.md — 형식 검토의 기준">지침</button>
+        <button class="btn btn-xs btn-ghost fx-close" id="fxClose" title="창을 닫습니다">›</button>
+      </div>
+      <div class="fx-body" id="fxBody"></div>
+    </section>
+  </aside>
 </main>
 
 <div class="banner" id="banner" hidden>프로그램과 연결이 끊겼습니다. 이 창을 닫고 바탕화면의 ‘독서 지문 제작기’를 다시 여세요. (작업은 따로 계속 돌고 있습니다)</div>
@@ -211,6 +262,9 @@
       <div><h3 id="edTitle">직접 수정</h3><p id="edSub"></p></div>
       <div class="grow"></div>
       <span class="gm-dirty" id="edDirty" hidden>저장 안 됨</span>
+      <button class="btn btn-sm btn-line" id="edPxBtn" title="지금 편집 칸의 지문·문항을 형식 검토합니다(오타·맞춤법·비문·중의, Claude Sonnet·낮음). 결과의 [적용]을 누르면 칸에 바로 고쳐 넣습니다.">형식 검토</button>
+      <button class="btn btn-sm btn-line" id="edPxLocal" title="이 PC 안에서 바로 검사합니다(토큰·인터넷을 쓰지 않음, 1~3초) — 자주 틀리는 표기·띄어쓰기·문장 부호·호응/중의 신호. 결과의 [적용]으로 칸에 바로 고쳐 넣습니다.">내장 검사</button>
+      <button class="btn btn-sm btn-ghost" id="edNara" title="바른한글(나라 맞춤법 검사기) 사이트를 열고, 지금 칸의 글을 1,000자씩 나눠 복사해 줍니다">바른한글 ↗</button>
       <button class="btn btn-sm btn-line" id="edSymBtn" title="원문자·가운뎃점·한글 양식 표지를 클릭해서 넣습니다">자주 쓰는 기호 ▾</button>
       <button class="btn btn-sm btn-line" id="edFbBtn" hidden title="검토 의견을 옆에 띄워 놓고 고칩니다">피드백 보기</button>
     </div>
@@ -230,6 +284,24 @@
     </div>
   </div>
 </div>
+<div class="modal-back" id="naraModal" hidden>
+  <div class="gmodal naramodal" role="dialog" aria-modal="true">
+    <div class="gm-head">
+      <div><h3>바른한글(나라 맞춤법 검사기)에서 검사</h3><p id="naraSub"></p></div>
+      <div class="grow"></div>
+      <button class="btn btn-sm btn-line" id="naraOpenSite" title="기본 브라우저로 바른한글 사이트를 엽니다">사이트 열기 ↗</button>
+    </div>
+    <div class="nara-body" id="naraBody"></div>
+    <div class="gm-foot">
+      <div class="nara-foot">
+        <label class="nara-opt"><input type="checkbox" id="naraClean"> ㉠·ⓐ 같은 표지와 &lt;구절&gt;의 꺾쇠는 빼고 복사</label>
+        <p class="hint">바른한글은 프로그램이 자동으로 접속하는 것을 막아 두어(봇 확인), 여기서는 글을 나눠 복사하고 사이트를 여는 데까지만 합니다. 사이트 안내상 개인·학생은 무료이고 기업·기관은 구매 대상입니다. 같은 검사기가 한컴오피스 한글(2018 이후)에도 들어 있어, ⇩ 파일 추출로 만든 한글 파일에서 [도구 → 맞춤법](F8)으로도 검사할 수 있습니다.</p>
+      </div>
+      <div class="grow"></div>
+      <button class="btn btn-line" id="naraClose">닫기</button>
+    </div>
+  </div>
+</div>
 <div class="modal-back" id="gcModal" hidden>
   <div class="gcmodal" role="dialog" aria-modal="true">
     <div class="gm-head">
@@ -244,6 +316,7 @@
           <button data-area="인문" title="철학·예술">인문</button>
           <button data-area="사회" title="법·경제">사회</button>
           <button data-area="과학" title="기술·과학">과학</button>
+          <button data-area="독서·작문" title="독서와 작문 통합 — (가)·(나) 읽은 글 + (다) 학생 초고 (2028 예시문항~)">독서·작문</button>
         </div>
         <input id="gcSearch" class="gc-search" placeholder="검색: 2027 수능, 명예훼손, 칸트 …" spellcheck="false">
         <div class="gc-list" id="gcList"></div>
@@ -273,15 +346,24 @@
           <button class="on" data-kind="q">문제지</button>
           <button data-kind="hs">해설지</button>
         </div>
-        <small class="ex-tpl" id="exTpl">OMEGA 독서 문제지 양식 (프로그램 내장 · TR)</small>
+      </div>
+      <div class="field" id="exTplF"><span>양식</span>
+        <div class="ex-tplrow">
+          <select id="exTplSel" aria-label="등록한 한글 양식"></select>
+          <button class="btn btn-sm btn-line" id="exTplAdd" title="가지고 있는 한글 문제지·해설지(.hwp/.hwpx)를 지금 고른 종류의 양식으로 넣습니다. 문제지는 지문·발문·선지·&lt;보기&gt;·지문 아래 빈 줄·[A] 괄호·그림, 해설지는 세트 머리·지문 해설·문단별 핵심·정답·출제 의도·정답/오답 해설·표·상자·정답표 모양과 한글 스타일을 그대로 따릅니다.">＋ 한글 파일로 양식 추가</button>
+          <button class="btn btn-sm btn-ghost" id="exTplDel" title="넣은 양식을 이 프로그램에서 지웁니다(원래 한글 파일은 그대로)" hidden>지우기</button>
+          <input type="file" id="exTplFile" accept=".hwp,.hwpx" hidden>
+        </div>
+        <div id="exTplStatus" role="status" class="ex-status" hidden></div>
+        <details class="ex-tplinfo" id="exTplInfo"><summary id="exTplSum">양식에서 찾은 것</summary><ul id="exTplRep"></ul></details>
       </div>
       <label class="field"><span>표지 문구</span><input id="exCover" spellcheck="false"></label>
       <div class="ex-row">
         <label class="field"><span>첫 문항 번호</span><input id="exStart" type="number" min="1" max="99" value="1"></label>
-        <label class="field" id="exGapF"><span>문항 사이 빈 줄</span><input id="exGap" type="number" min="0" max="12" value="2"></label>
+        <label class="field" id="exGapF" title="비우면 양식의 빈 줄 수를 따릅니다"><span>문항 사이 빈 줄</span><input id="exGap" type="number" min="0" max="12" value="2"></label>
       </div>
-      <p class="hint" id="exHintH" hidden>세트 머리 [n~m]과 문항 번호는 첫 번호에 맞춰 자동으로 매겨집니다. 회사 해설지 양식(지문 해설 틀·문단별 핵심·문항별 출제 의도/정답·오답 해설)에 그대로 들어가며, 【참고 의견】은 넣지 않습니다. 결과는 작업 폴더의 ‘파일추출’ 폴더에 새 파일로 저장됩니다(이전 파일은 덮어쓰지 않음).</p>
-      <p class="hint" id="exHintQ">세트 머리 [n~m]과 문항 번호는 문항 수와 첫 번호에 맞춰 자동으로 매겨집니다. 지문에 [A] 구간이 있으면 줄 위치를 재서 대괄호를 맞추느라 한글이 서너 번 실행됩니다(10초 안팎). 결과는 작업 폴더의 ‘파일추출’ 폴더에 새 파일로 저장됩니다(이전 파일은 덮어쓰지 않음).</p>
+      <p class="hint" id="exHintH" hidden>문항 해설이 하나 이상 있는 한글 해설지를 추가하세요. 소제목·정답 줄·선지 해설·표·상자 모양을 따라 새 파일을 만듭니다. 【참고 의견】은 넣지 않습니다. 결과는 작업 폴더의 ‘파일추출’에 저장됩니다.</p>
+      <p class="hint" id="exHintQ">세트 머리 [n~m]과 문항 번호는 문항 수와 첫 번호에 맞춰 자동으로 매겨집니다. 지문에 [A] 구간이 있으면 줄 위치를 재서 대괄호를 맞추느라 한글이 서너 번 실행됩니다(10초 안팎).<br>지문과 문항이 한 세트 이상 있는 한글 문제지를 [＋ 한글 파일로 양식 추가]로 넣어 쓸 수 있습니다. 그 파일의 지문·지문 아래 빈 줄·발문·선지·&lt;보기&gt;·[A] 괄호·그림 모양과 한글 스타일을 그대로 따릅니다. 지문이나 &lt;보기&gt;에 <code>![설명](그림.png)</code> 한 줄을 쓰고 그림 파일(PNG·JPG)을 작업 폴더의 ‘그림’ 폴더에 두면 그림도 넣습니다. 결과는 작업 폴더의 ‘파일추출’ 폴더에 새 파일로 저장됩니다(이전 파일은 덮어쓰지 않음).</p>
     </div>
     <div class="ex-status" id="exStatus" hidden></div>
     <div class="modal-btns">
@@ -294,6 +376,19 @@
     </div>
   </div>
 </div>
+<div class="modal-back" id="rwModal" hidden>
+  <div class="modal rwmodal" role="dialog" aria-modal="true">
+    <h3>단계 다시 하기</h3>
+    <p class="rw-now" id="rwNow"></p>
+    <div class="rw-list" id="rwList"></div>
+    <label class="rw-pause"><input type="checkbox" id="rwPause"> 검토 결과가 나오면 고치기 전에 멈추기 <small>(피드백을 확인한 뒤 [이어서 하기]로 고침)</small></label>
+    <p class="hint">옮기는 파일은 지우지 않고 작업 폴더의 ‘되돌림_날짜-시각’ 폴더에 보관합니다. 필수 요구 사항·엔진·모델·최대 회차는 왼쪽 설정을 따릅니다.</p>
+    <div class="modal-btns">
+      <button class="btn btn-line" id="rwClose">취소</button>
+      <button class="btn btn-navy" id="rwGo" disabled>이 단계부터 다시</button>
+    </div>
+  </div>
+</div>
 <div class="modal-back" id="modal" hidden>
   <div class="modal" role="dialog" aria-modal="true">
     <h3 id="modalTitle"></h3>
@@ -301,6 +396,9 @@
     <div class="modal-btns" id="modalBtns"></div>
   </div>
 </div>
+<script src="review.js"></script>
+<script src="chat.js"></script>
 <script src="app.js"></script>
+<script src="attach.js"></script>
 </body>
 </html>

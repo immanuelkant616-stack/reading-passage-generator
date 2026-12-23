@@ -50,13 +50,16 @@ class InstallerTests(unittest.TestCase):
 
     def test_archive_allowlist_and_hashes(self):
         for forbidden in ['결과/', '기출/', '.git/', '__pycache__/', 'tr_lib/']:
-            self.assertFalse(any(forbidden in p for p in self.names), forbidden)
+            self.assertFalse(any(forbidden in p for p in self.names if '기출/내장/' not in p), forbidden)   # 내장 기출 세트는 일부러 넣는다
         for file in self.manifest['files']:
             path = self.source / file['path']
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), file['sha256'])
             if path.suffix == '.ps1':
                 self.assertTrue(path.read_bytes().startswith(b'\xef\xbb\xbf'))
-        self.assertTrue((self.source / '양식/해설지/.tr/source.xml').is_file())
+        self.assertFalse(any('/양식/' in p or '/.tr/' in p or p.lower().endswith(('.hwp', '.hwpx', '.pdf')) for p in self.names))
+        self.assertTrue(any('/기출/내장/' in p for p in self.names))
+        for module in ['양식분석.py', '파일추출.py', '해설지추출.py']:
+            self.assertTrue((self.source / module).is_file())
 
     def test_install_and_preserving_update(self):
         self.assert_ok(self.install())
@@ -64,11 +67,15 @@ class InstallerTests(unittest.TestCase):
         role.write_text('사용자 고유 지침', encoding='utf-8')
         data = self.target / '결과/개인 작업.md'
         data.parent.mkdir(); data.write_text('preserve', encoding='utf-8')
+        template = self.target / '양식/사용자/예시/.tr/source.xml'
+        template.parent.mkdir(parents=True)
+        template.write_bytes(b'local')
         server = self.target / 'server.ps1'
         server.write_bytes(b'old customized server')
         self.assert_ok(self.install())
         self.assertEqual(role.read_text(encoding='utf-8'), '사용자 고유 지침')
         self.assertEqual(data.read_text(encoding='utf-8'), 'preserve')
+        self.assertEqual(template.read_bytes(), b'local')
         self.assertEqual(server.read_bytes(), (self.source / 'server.ps1').read_bytes())
         backups = list((self.target / '.setup-backups').glob('*/server.ps1'))
         self.assertTrue(any(p.read_bytes() == b'old customized server' for p in backups))

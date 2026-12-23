@@ -1,20 +1,21 @@
 # -*- coding: utf-8 -*-
-"""독서 지문 제작기 → 한글 파일 추출 (내장 TR 엔진 + OMEGA 독서 문제지 양식).
+"""독서 지문 제작기 → 한글 파일 추출 (내장 TR 엔진 + 문제지 양식).
 
-작업 폴더의 최종_지문과문항.md(없으면 지문과문항.md)를 양식\\OMEGA_독서의 원고.md 자리에 끼워
-TR 편집 명령으로 바꾸고, 원본 한글 서식 그대로 새 한글 파일을 만든다.
+작업 폴더의 최종_지문과문항.md(없으면 지문과문항.md)를 사용자가 등록한 한글 양식에 채운다.
+양식의 어느 문단이 세트머리·지문·지문 아래 반줄·발문·<보기>·선지·문항 사이 빈 줄·그림·[A] 괄호인지는
+양식분석.py가 찾아 양식설정.json에 남긴다(견본 글이 없는 역할은 한글 스타일 이름으로).
 
 TR만으로는 안 되던 것을 여기서 마저 한다.
-  1. 둘째 <보기>부터도 첫 <보기>와 같은 양식 표로 넣는다(합친 칸이 있는 표를 통째로 복제).
+  1. <보기>마다 양식의 <보기> 표·상자를 통째로 복제해 넣는다(합친 칸·문단 테두리 모양 그대로).
   2. 문항 번호가 시작 번호부터 매겨지게 한다(한글 자동 번호의 시작 값).
   3. 밑줄·<보기>·[3점]·[A] 같은 글자에 양식의 글자 스타일('밑줄', '기호')을 다시 입힌다.
-  4. 지문의 [A]…[/A] 구간에 견본(바탕화면 [A]_TR)과 같은 대괄호 표를 넣는다. 한글이 찍은 PDF로
+  4. 지문의 [A]…[/A] 구간에 대괄호 표를 넣는다. 한글이 찍은 PDF로
      그 구간의 줄 위치를 재서 괄호 높이·위치를 맞추므로 한글이 서너 번 실행된다.
   ' "는 ‘ ’ “ ”로 바꾼다.
 
 사용:
-  py -3 파일추출.py --job <작업 폴더> [--start 1] [--cover "2028학년도 OMEGA 모의고사 문제지 1회"] [--gap 2]
-  py -3 파일추출.py --job <작업 폴더> --kind hs [--start 1] [--cover "국어 영역 1회 해설"]   → 해설지 (해설지추출.py)
+  py -3 파일추출.py --job <작업 폴더> --template 양식이름 [--start 1] [--cover "표지 문구"] [--gap 2]
+  py -3 파일추출.py --job <작업 폴더> --kind hs --template 해설지양식이름 [--start 1] [--cover "국어 영역 1회 해설"]   → 해설지 (해설지추출.py)
 결과: <작업 폴더>\\파일추출\\<이름>_문제지.hwp (+ 같은 이름 .pdf, 원고.md, 상태.json)
 원본 양식·기존 파일은 덮어쓰지 않는다.
 """
@@ -36,51 +37,35 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ENGINE = HERE / "TR엔진"
-TEMPLATE_DIR = HERE / "양식" / "OMEGA_독서"
 if str(ENGINE) not in sys.path:
     sys.path.insert(0, str(ENGINE))
 
 import tr_core  # noqa: E402  (내장 TR 엔진)
+import tr_md  # noqa: E402
 from tr_lines import line_of, normalized, paragraph_lines  # noqa: E402
 from tr_manuscript import compile_for_project  # noqa: E402
 
-# ---------------------------------------------------------------- 양식 자리표 (OMEGA 독서 문제지)
-# 원고.md 속 원래 문단 표지. 내용이 들어갈 자리를 순서대로 다시 쓰고(#),
-# 모자라면 같은 모양의 견본(+)으로 늘리며, 남는 자리는 지운다.
-SLOT = {
-    "표지": "P0018",
-    "세트머리": "P0027",
-    "세트머리_뒤": "P0028",
-    "제목": ["P0029", "P0035"],          # (가), (나)
-    "묶음사이": "P0034",
-    "본문": [["P0030", "P0031", "P0032", "P0033"],
-             ["P0036", "P0037", "P0038", "P0040", "P0041"]],
-    "문항앞": "P0042",
-    "문항": [
-        {"발문": "P0043", "선지": ["P0044", "P0045", "P0046", "P0047", "P0048"], "여백": ["P0049", "P0050"]},
-        {"발문": "P0051", "선지": ["P0052", "P0053", "P0054", "P0055", "P0056"],
-         "여백": ["P0057", "P0058", "P0059", "P0060", "P0061", "P0062"]},
-        {"발문": "P0063", "선지": ["P0064", "P0065", "P0066", "P0067", "P0068"],
-         "여백": ["P0069", "P0070", "P0071", "P0072"]},
-        {"발문": "P0075", "선지": ["P0076", "P0077", "P0078", "P0079", "P0080"], "여백": []},
-        {"발문": "P0081", "선지": ["P0089", "P0090", "P0091", "P0092", "P0093"],
-         "여백": ["P0094", "P0095", "P0096", "P0097", "P0098"]},
-        {"발문": "P0099", "선지": ["P0100", "P0101", "P0102", "P0103", "P0104"],
-         "여백": ["P0105", "P0106", "P0107"]},
-    ],
-    "보기표": "T0005",
-    "보기글": "P0088",
-}
-PROTO = {"제목": "P0029", "본문": "P0030", "묶음사이": "P0034", "발문": "P0043", "선지": "P0044", "여백": "P0049"}
-# 견본 지문·발문 위에 떠 있던 표시 상자. TR은 그 문단 글을 먼저 바꾸면 이 상자를 못 지우는 때가 있어 저장 전에 직접 지운다
-STRAY = ["O0012", "O0013"]
-BODY_START = "{#P0027}"
-BODY_END = "<!-- ===== 쪽마다"
+# ---------------------------------------------------------------- 사용자 문제지 양식
+# 양식분석.py가 양식 원고에서 문단마다 역할(세트머리·지문·지문 아래 반줄·발문·<보기>·선지·문항 사이 빈 줄·그림·[A] 괄호)을
+# 찾아 양식설정.json으로 남긴다. 여기서는 그 역할대로 원래 문단을 차례로 다시 쓰고(#), 모자라면 같은 모양(+)으로 늘린다.
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
-DEFAULT_COVER = "2028학년도 OMEGA 모의고사 문제지 1회"
-STEM_PREFIX = "⟦번호⟧ 　　　"
-BOGI_HOLDER = "＠보기표＠"            # 둘째 <보기> 표가 들어갈 자리(후처리에서 표로 바뀜)
+BOGI_HOLDER = "＠보기표＠"            # <보기> 표가 들어갈 자리(후처리에서 양식의 <보기> 표·상자로 바뀜)
+PIC_HOLDER = "＠그림{}＠"              # 그림이 들어갈 자리(후처리에서 그림으로 바뀜)
+# 원고 문단 맨 앞에 붙여 두는 역할 표시(사용자 영역 글자). 한글 저장 전에 지우고, 그 문단에 역할별 스타일을 입힌다
+TAG = {"passage": "\ue000", "title": "\ue001", "bogi": "\ue004", "bogi_label": "\ue005", "after_passage": "\ue006",
+       "group_gap": "\ue007", "caption": "\ue00a"}
+TAG_ROLE = {v: k for k, v in TAG.items()}
 WARN = []
+TPL = {"cfg": None, "sym": ""}          # 지금 쓰는 양식 설정, 기호 글자 class(예: c15)
+
+
+def load_tpl_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("양식분석", HERE / "양식분석.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
 
 # ---------------------------------------------------------------- 상태 파일 (화면이 읽음)
 STATE = {"path": None, "data": {}}
@@ -90,10 +75,20 @@ def status(state, step="", **kw):
     d = STATE["data"]
     d.update({"state": state, "step": step, "pid": os.getpid(), "at": time.strftime("%Y-%m-%dT%H:%M:%S")}, **kw)
     if STATE["path"]:
-        tmp = str(STATE["path"]) + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, STATE["path"])
+        text, tmp = json.dumps(d, ensure_ascii=False, indent=1), str(STATE["path"]) + ".tmp"
+        for i in range(8):      # 백신·색인이 잠깐 잡고 있으면 다시 한다
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.replace(tmp, STATE["path"])
+                return
+            except OSError:
+                time.sleep(0.15 * (i + 1))
+        try:
+            with open(STATE["path"], "w", encoding="utf-8") as f:
+                f.write(text)
+        except OSError:
+            pass
 
 
 # ---------------------------------------------------------------- 글 다듬기
@@ -124,7 +119,9 @@ def smart_quotes(text):
     return "".join(out)
 
 
-SYMBOL = "{.c15}"   # 양식의 '기호' 글자 모양(CharShape 15). 글자 스타일은 저장 전에 apply_char_styles가 입힌다
+def sym_wrap(s):
+    """양식의 '기호' 글자 모양(예: [<]{.c15})으로 감싼다. 양식에 기호 글자가 없으면 글자 그대로."""
+    return f"[{s}]{{.{TPL['sym']}}}" if TPL["sym"] else s
 
 
 def inline(text, refs=False):
@@ -141,9 +138,9 @@ def inline(text, refs=False):
         elif m.group(4) is not None:
             out.append(f"<u>{esc(m.group(4))}</u>")
         elif refs and m.group(5):
-            out.append(f"[\\[{m.group(5)}\\]]{SYMBOL}")
+            out.append(sym_wrap(f"\\[{m.group(5)}\\]"))
         elif refs and m.group(6):
-            out.append(f"[<]{SYMBOL}{m.group(6)}[>]{SYMBOL}")
+            out.append(f"{sym_wrap('<')}{m.group(6)}{sym_wrap('>')}")
         pos = m.end()
     out.append(esc(text[pos:]))
     return "".join(out)
@@ -162,15 +159,29 @@ def stem_text(q):
     body = inline(s, refs=True)
     body = NEG_RE.sub(lambda m: f"{m.group(1)} <u>{m.group(2)}</u>", body)
     body = re.sub(r"(?<![<\w])아닌(?= 것)", "<u>아닌</u>", body)
-    body = body.replace("<보기>", "[<]{.c15}보기[>]{.c15}")
     if points and int(points) != 2:
-        body += f" [\\[{int(points)}점\\]]{{.c15}}"
+        tpl = (TPL["cfg"] or {}).get("stem_style", {}).get("points") or "\\[{p}점\\]"
+        body += " " + tpl.replace("{p}", str(int(points)))
     return body
 
 
 # ---------------------------------------------------------------- 입력 읽기 (지문과문항.md)
+IMG_RE = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)$|^\[그림\s*[:：]\s*([^\]]+)\]$")
+
+
+def img_item(t):
+    """'![설명](파일.png)' 또는 '[그림: 파일.png]' 한 줄 → {'img': 파일, 'alt': 설명}"""
+    m = IMG_RE.match(t.strip())
+    if not m:
+        return None
+    if m.group(2):
+        return {"img": m.group(2).strip().strip("<>"), "alt": m.group(1).strip()}
+    return {"img": m.group(3).strip(), "alt": ""}
+
+
 def parse_md(raw):
-    """독서 지문 제작기 형식: [지문] … [문항] 1. 발문 / <보기> … / ①… / [정답] …"""
+    """독서 지문 제작기 형식: [지문] … [문항] 1. 발문 / <보기> … / ①… / [정답] …
+    지문·<보기> 안의 '![설명](파일.png)' 줄은 그림으로 넣는다."""
     lines = raw.replace("\r\n", "\n").split("\n")
     sec, passage_lines, q_lines = None, [], []
     for ln in lines:
@@ -211,6 +222,9 @@ def parse_md(raw):
             cur = {"제목": t.replace("[", "(").replace("]", ")"), "문단": []}
         elif not t:
             flush()
+        elif img_item(t):
+            flush()
+            cur["문단"].append(img_item(t))
         else:
             buf.append(t)
     flush()
@@ -238,83 +252,207 @@ def parse_md(raw):
         if mode == "발문":
             q["발문"] += " " + t
         elif mode == "보기":
-            q["보기"].append(t)
+            q["보기"].append(img_item(t) or t)
         elif mode == "선지":
             q["선지"][-1] += " " + t
     return {"지문": groups, "문항": questions}
 
 
-# ---------------------------------------------------------------- 원고 만들기
+# ---------------------------------------------------------------- 원고 만들기 (양식설정.json의 역할대로)
 def para(text, pid, new=False):
     tag = ("{+%s}" if new else "{#%s}") % pid
     return f"{text} {tag}" if text else tag
 
 
-def bogi_block(template_block, lines):
-    """원고의 <보기> 표 블록에서 칸 3,1 내용만 바꾼다."""
-    paras = [para("  " + inline(ln, refs=True), SLOT["보기글"], new=(i > 0)) for i, ln in enumerate(lines)]
-    return re.sub(r"(:::: 칸 3,1\n\n)(.*?)(\n\n::::)",
-                  lambda m: m.group(1) + "\n\n".join(paras) + m.group(3), template_block, flags=re.S)
+class Slots:
+    """역할 하나의 원래 문단들. 차례로 다시 쓰고(#), 다 쓰면 첫 문단 모양으로 새로 만든다(+)."""
+
+    def __init__(self, ids, proto=None, tag=""):
+        self.ids = [x for x in (ids or []) if x]
+        self.proto = proto or (self.ids[0] if self.ids else None)
+        self.tag = tag
+
+    def take(self, text=""):
+        text = self.tag + text if (self.tag and text is not None) else text
+        if self.ids:
+            return para(text, self.ids.pop(0))
+        return para(text, self.proto, True)
+
+    def new(self, text=""):
+        text = self.tag + text if self.tag else text
+        return para(text, self.proto, True)
 
 
-def build(data, template, start, cover, gap):
-    """(원고 글, 둘째 이후 <보기>의 문단 수 목록)"""
-    head_i = template.index(BODY_START)
-    head_i = template.rfind("\n\n", 0, head_i) + 2
-    tail_i = template.index(BODY_END)
-    head, old_body, tail = template[:head_i], template[head_i:tail_i], template[tail_i:]
-    m = re.search(r"::: 표 \{#%s\}.*?\n:::\n" % SLOT["보기표"], old_body, re.S)
-    bogi_tpl = m.group(0).rstrip("\n")
-    head = re.sub(r"^.*\{#%s\}$" % SLOT["표지"], esc(cover) + " {#%s}" % SLOT["표지"], head, flags=re.M)
+def set_head_text(raw, start, end, groups):
+    """양식 세트머리 글([1~6] 다음 글을 읽고…)의 번호만 바꾼다. 꾸밈({.c18})·개체(⟦도형⟧)는 그대로."""
+    parts = re.split(r"(\{[^}]*\}|⟦[^⟧]*⟧)", raw)
+    nums, k = [start, end], 0
+    for i in range(0, len(parts), 2):
+        def sub(m):
+            nonlocal k
+            if k >= 2:
+                return m.group(0)
+            k += 1
+            return str(nums[k - 1])
+        parts[i] = re.sub(r"\d+", sub, parts[i])
+    t = "".join(parts)
+    titled = [g for g in groups if g["제목"]]
+    if len(groups) > 1 and len(titled) == len(groups):
+        last = re.sub(r"[()]", "", titled[-1]["제목"])
+        who = "(가)와 (나)를" if len(groups) == 2 else f"(가)~({last})를"
+        t = t.replace("다음 글을", who)
+    elif len(groups) == 1:
+        t = re.sub(r"\(가\)(와|~)\s*\([나-하]\)\s*를", "다음 글을", t)
+    return t
+
+
+def lead_of(project, ident):
+    """양식 문단 글 앞의 빈칸(예: <보기> 본문 '  갑은…')."""
+    if not ident:
+        return ""
+    try:
+        el = TPL["src"].ids.get(ident)
+        t = tr_core.Document.plain_text(el) if el is not None else ""
+    except Exception:
+        t = ""
+    return re.match(r"^[ \t　]*", t or "").group(0)
+
+
+def build_generic(data, mtext, cfg, start, cover, gap, job):
+    """(원고 글, <보기> 문단 수 목록, 그림 목록)"""
+    lines = mtext.replace("\r\n", "\n").split("\n")
+    root, info = tr_md.parse_manuscript(mtext)
+    top = list(root.children)
+    starts = []
+    for n in top:
+        s = n.line - 1
+        if n.kind == "table" and s > 0 and re.fullmatch(r"\{#[A-Z]\d{4}\}", lines[s - 1].strip()):
+            s -= 1
+        starts.append(s)
+    furn = (info.get("furniture_at") or info.get("end_at") or len(lines) + 1) - 1
+
+    def slice_of(i):
+        a, b = starts[i], (starts[i + 1] if i + 1 < len(top) else furn)
+        chunk = lines[a:min(b, furn)]
+        while chunk and (not chunk[-1].strip() or re.fullmatch(r"⟦(쪽|단) 나눔⟧", chunk[-1].strip())):
+            chunk.pop()
+        return "\n".join(chunk)
+
+    r0, r1 = cfg["region"]
+    i0 = next(i for i, n in enumerate(top) if n.line == r0)
+    i1 = next((i for i, n in enumerate(top) if n.line == r1), None)
+    head = lines[:starts[i0]]
+    if i1 is None:
+        tail_start, tail_break = furn, ""
+    else:
+        tail_start = starts[i1]
+        tail_break = "⟦쪽 나눔⟧\n\n" if top[i1].page_break else ("⟦단 나눔⟧\n\n" if top[i1].column_break else "")
+    tail = lines[tail_start:]
+    head_t, tail_t = "\n".join(head), "\n".join(tail)
+    frame_ids = {f["id"] for f in cfg["frames"]}
+    frames = [slice_of(i) for i in range(i0, i1 if i1 is not None else len(top)) if top[i].ident in frame_ids]
+
+    # 표지 문구 (양식 문구를 그대로 두려면 비워 둔다)
+    if cover and cfg["cover"]["text"] and cover.strip() != cfg["cover"]["text"]:
+        for pid in cfg["cover"]["ids"]:
+            pat = re.compile(r"^(.*)\{#%s\}$" % pid, re.M)
+            head_t = pat.sub(lambda m: esc(cover) + " {#%s}" % pid, head_t)
+            tail_t = pat.sub(lambda m: esc(cover) + " {#%s}" % pid, tail_t)
+            frames = [pat.sub(lambda m: esc(cover) + " {#%s}" % pid, f) for f in frames]
+
+    fb = cfg.get("style_fallback") or {}
+    passage = Slots(cfg["passage"], tag=TAG["passage"])
+    pproto = passage.proto
+    title = Slots(cfg["title"], cfg["title"][0] if cfg["title"] else pproto, TAG["title"] if "title" in fb else "")
+    ggap = Slots(cfg["group_gap"], (cfg["group_gap"] or cfg["after_passage"] or cfg["gap_after_head"] or [pproto])[0],
+                 TAG["group_gap"] if "group_gap" in fb else "")
+    stems = Slots(cfg["stem"])
+    opts = Slots(cfg["option"])
+    igap = Slots(cfg["item_gap"], (cfg["item_gap"] or [opts.proto])[0])
+    st = cfg.get("stem_style") or {}
+    sep = cfg.get("option_sep") or " "
+    pic_proto = (cfg.get("picture") or {}).get("para") or pproto
+    cap_proto = cfg.get("caption") or pproto
 
     qs = data["문항"]
     e = start + len(qs) - 1
-    blocks = [f"[\\[{start}]{{.c18}}[~{e}]{{.c9}}[\\]]{{.c18}} 다음 글을 읽고 물음에 답하시오. {{#{SLOT['세트머리']}}}",
-              para("", SLOT["세트머리_뒤"])]
-
     groups = data["지문"]
     many = len(groups) > 1
-    body_slots = SLOT["본문"] if many else [SLOT["본문"][0] + SLOT["본문"][1]]
+    blocks, images = [], []
+
+    def picture(item, proto_ident, warn_where):
+        k = len(images) + 1
+        images.append(dict(item, k=k, where=warn_where))
+        out = [para(PIC_HOLDER.format(k), proto_ident or pproto, True)]
+        if item.get("alt") and cap_proto:
+            cap_tag = "" if cfg.get("caption") else TAG["caption"]
+            out.append(para(cap_tag + inline(item["alt"]), cap_proto, True))
+        return out
+
+    if cfg.get("set_head"):
+        sh = cfg["set_head"]
+        blocks.append(para(set_head_text(sh["raw"], start, e, groups), sh["id"]))
+    blocks.extend(frames)
+    for pid in cfg["gap_after_head"]:
+        blocks.append(para("", pid))
     for gi, g in enumerate(groups):
         if gi > 0:
-            blocks.append(para("", SLOT["묶음사이"]) if gi == 1 else para("", PROTO["묶음사이"], True))
+            for k in range(max(1, len(cfg["group_gap"]))):
+                blocks.append(ggap.take(""))
         if g["제목"] and many:
-            if gi < len(SLOT["제목"]):
-                blocks.append(para(esc(g["제목"]), SLOT["제목"][gi]))
-            else:
-                blocks.append(para(esc(g["제목"]), PROTO["제목"], True))
-        slots = list(body_slots[gi]) if gi < len(body_slots) else []
+            blocks.append(title.take(esc(g["제목"])))
         for t in g["문단"]:
-            # [A]·[/A]는 글자로 넘기고, 저장 전에 extract_brackets가 지운 뒤 그 자리에 대괄호 표를 넣는다
-            blocks.append(para(inline(t), slots.pop(0)) if slots else para(inline(t), PROTO["본문"], True))
-    blocks.append(para("", SLOT["문항앞"]))
+            if isinstance(t, dict):
+                blocks.extend(picture(t, pic_proto, "지문"))
+            else:
+                # [A]·[/A]는 글자로 넘기고, 저장 전에 extract_brackets가 지운 뒤 그 자리에 대괄호를 넣는다
+                blocks.append(passage.take(inline(t)))
+    for pid in cfg["after_passage"]:
+        blocks.append(para("", pid))
 
+    bogi = cfg.get("bogi")
+    if any(q["보기"] for q in qs) and not bogi:
+        WARN.append("양식에 <보기>가 없어 <보기>를 지문 모양 문단으로 넣었습니다. 한글에서 상자를 그려 주세요.")
+    blead = lead_of(None, bogi.get("body_proto")) if bogi else ""
     extra_bogi = []
-    bogi_used = False
     for qi, q in enumerate(qs):
-        slot = SLOT["문항"][qi] if qi < len(SLOT["문항"]) else None
-        stem = STEM_PREFIX + stem_text(q)
-        blocks.append(para(stem, slot["발문"]) if slot else para(stem, PROTO["발문"], True))
+        body = stem_text(q)
+        stem = ("⟦번호⟧ " + st.get("lead", "") + body) if st.get("auto") else (
+            st.get("num", "{n}. ").replace("{n}", str(start + qi)) + body)
+        blocks.append(stems.take(stem))
         if q["보기"]:
-            if not bogi_used:
-                blocks.append(bogi_block(bogi_tpl, q["보기"]))
-                bogi_used = True
+            lines_b = q["보기"]
+            if bogi and bogi["kind"] == "container":
+                holder_proto = bogi.get("host") or (cfg["item_gap"] or cfg["after_passage"] or [pproto])[0]
+                blocks.append(para(BOGI_HOLDER, holder_proto, True))
+                n = 0
+                for ln in lines_b:
+                    if isinstance(ln, dict):
+                        blocks.extend(picture(ln, bogi["body_proto"], "<보기>"))
+                        n += 1 + (1 if ln.get("alt") and cap_proto else 0)
+                    else:
+                        blocks.append(para(blead + inline(ln, refs=True), bogi["body_proto"], True))
+                        n += 1
+                extra_bogi.append(n)
             else:
-                # 표 자리 표시 + 보기 문단(보기 글 모양). 저장 직전에 첫 <보기> 표를 복제해 이 문단들을 칸 안으로 옮긴다.
-                blocks.append(para(BOGI_HOLDER, PROTO["본문"], True))
-                for ln in q["보기"]:
-                    blocks.append(para("  " + inline(ln, refs=True), SLOT["보기글"], True))
-                extra_bogi.append(len(q["보기"]))
+                if bogi and bogi["kind"] == "para":
+                    blocks.append(para(bogi["label_raw"], bogi["label_proto"], True))
+                    bproto, btag = bogi["body_proto"], ""
+                else:
+                    lab_tag = TAG["bogi_label"] if "bogi_label" in fb else ""
+                    blocks.append(para(lab_tag + f"{sym_wrap('<')}보　기{sym_wrap('>')}", pproto, True))
+                    bproto, btag = pproto, (TAG["bogi"] if "bogi" in fb else "")
+                for ln in lines_b:
+                    if isinstance(ln, dict):
+                        blocks.extend(picture(ln, bproto, "<보기>"))
+                    else:
+                        blocks.append(para(btag + blead + inline(ln, refs=True), bproto, True))
         for oi, o in enumerate(q["선지"]):
-            text = f"{CIRCLED[oi]}\t{inline(o, refs=True)}"
-            if slot and oi < len(slot["선지"]):
-                blocks.append(para(text, slot["선지"][oi]))
-            else:
-                blocks.append(para(text, PROTO["선지"], True))
-        gap_slots = list(slot["여백"]) if slot else []
+            blocks.append(opts.take(f"{CIRCLED[oi]}{sep}{inline(o, refs=True)}"))
         for k in range(gap if qi < len(qs) - 1 else 0):
-            blocks.append(para("", gap_slots[k]) if k < len(gap_slots) else para("", PROTO["여백"], True))
-    return head + "\n\n".join(blocks) + "\n\n" + tail, extra_bogi
+            blocks.append(igap.take(""))
+    text = head_t + ("\n\n" if head_t else "") + "\n\n".join(blocks) + "\n\n" + tail_break + tail_t
+    return text, extra_bogi, images
 
 
 # ---------------------------------------------------------------- 후처리 (TR 편집 뒤, 한글 저장 전)
@@ -322,35 +460,138 @@ def plain(p):
     return "".join(t for t in p.itertext()).strip()
 
 
-def find_bogi_host(body):
-    """<보 기> 머리 칸이 있는 표를 담은 본문 문단 (첫 <보기> 표)."""
-    for section in body.findall("SECTION"):
-        for p in section.iter("P"):
-            for text in p.findall("TEXT"):
-                table = text.find("TABLE")
-                if table is not None and any("보 기" in plain(c) for c in table.iter("CELL")):
-                    return p
-    return None
-
-
 def parent_map(root):
     return {child: parent for parent in root.iter() for child in parent}
 
 
-def clone_bogi_tables(root, counts):
-    """＠보기표＠ 문단마다 첫 <보기> 표를 복제해 넣고, 바로 뒤 보기 문단들을 복제한 표의 본문 칸으로 옮긴다."""
+def own_text(p):
+    """문단 자신의 글(안에 든 표·글상자 글은 빼고)."""
+    out = []
+    for ch in p.findall("TEXT/CHAR"):
+        out.append(ch.text or "")
+        for sub in ch:
+            out.append(sub.tail or "")
+    return "".join(out)
+
+
+def renumber_shapes(root, element):
+    """복제한 개체의 InstId·ZOrder를 문서에서 겹치지 않게 새로 매긴다."""
+    shapes = [so for so in root.iter("SHAPEOBJECT")]
+    z = max([int(so.get("ZOrder", "0")) for so in shapes if so.get("ZOrder", "0").lstrip("-").isdigit()] or [0])
+    inst = max([int(v) for e in root.iter() for k in ("InstId", "InstID") if (v := e.get(k, "")).isdigit()] or [0])
+    for so in element.iter("SHAPEOBJECT"):
+        z += 1
+        inst += 1
+        so.set("ZOrder", str(z))
+        so.set("InstId", str(inst))
+    for sc in element.iter("SHAPECOMPONENT"):
+        inst += 1
+        sc.set("InstID", str(inst))
+
+
+def pop_lead_tag(p):
+    """문단 맨 앞의 역할 표시 글자를 지우고 역할 이름을 돌려준다."""
+    for ch in p.findall("TEXT/CHAR"):
+        pieces = [(ch, "text")] + [(sub, "tail") for sub in ch]
+        for el, attr in pieces:
+            s = getattr(el, attr)
+            if not s:
+                continue
+            if s[0] in TAG_ROLE:
+                setattr(el, attr, s[1:])
+                if ch.text == "" and not len(ch):
+                    for t in p.findall("TEXT"):
+                        if ch in list(t):
+                            t.remove(ch)
+                return TAG_ROLE[s[0]]
+            return None
+    return None
+
+
+def charshape_variant(head, style_cs, run_cs):
+    """스타일 글자 모양에 원래 글자의 밑줄·굵게·기울임만 옮긴 모양."""
+    csl = head.find(".//CHARSHAPELIST")
+    base = next((c for c in csl if c.get("Id") == style_cs), None)
+    run = next((c for c in csl if c.get("Id") == run_cs), None)
+    if base is None or run is None:
+        return style_cs
+    marks = [c for c in run if c.tag in ("UNDERLINE", "BOLD", "ITALIC", "STRIKEOUT", "SUPERSCRIPT", "SUBSCRIPT")]
+    if not marks:
+        return style_cs
+    new = deepcopy(base)
+    for m in marks:
+        old = new.find(m.tag)
+        if old is not None:
+            new.remove(old)
+        new.append(deepcopy(m))
+    return _head_add(csl, new)
+
+
+def centered_parashape(head, ps_id):
+    """문단 모양을 가운데 정렬·들여쓰기 없음으로 바꾼 모양(그림·그림 설명용)."""
+    psl = head.find(".//PARASHAPELIST")
+    base = next((x for x in psl if x.get("Id") == ps_id), None)
+    if base is None:
+        return ps_id
+    new = deepcopy(base)
+    new.set("Align", "Center")
+    new.set("HeadingType", "None")
+    m = new.find("PARAMARGIN")
+    if m is not None:
+        m.set("Indent", "0")
+    return _head_add(psl, new)
+
+
+def strip_tags(root, cfg):
+    """역할 표시를 지우고 {역할: [문단]}을 돌려준다. 견본 글이 없던 역할은 이름이 맞는 한글 스타일을 입힌다."""
+    roles = {}
+    fb = (cfg or {}).get("style_fallback") or {}
+    head = root.find("HEAD")
+    for p in root.find("BODY").iter("P"):
+        role = pop_lead_tag(p)
+        if not role:
+            continue
+        roles.setdefault(role, []).append(p)
+        st = fb.get(role)
+        if role == "caption" and not st:
+            p.set("ParaShape", centered_parashape(head, p.get("ParaShape")))
+            continue
+        if not st or role == "passage":
+            continue
+        shapes = Counter(t.get("CharShape") for t in p.findall("TEXT"))
+        base = shapes.most_common(1)[0][0] if shapes else None
+        p.set("Style", st["id"])
+        if st.get("parashape"):
+            p.set("ParaShape", st["parashape"])
+        if st.get("charshape"):
+            for t in p.findall("TEXT"):
+                cs = t.get("CharShape")
+                t.set("CharShape", st["charshape"] if cs == base else charshape_variant(head, st["charshape"], cs))
+    for role in fb:
+        if role in roles:
+            WARN.append(f"양식에 {ROLE_NAME.get(role, role)} 견본이 없어 한글 스타일 '{fb[role]['name']}'을 입혔습니다.")
+    return roles
+
+
+ROLE_NAME = {"title": "지문 제목((가)·(나))", "bogi": "<보기> 본문", "bogi_label": "<보기> 머리", "caption": "그림 설명",
+             "group_gap": "(가)·(나) 사이 빈 줄", "after_passage": "지문 아래 빈 줄"}
+
+
+def place_bogi(root, source, cfg, counts):
+    """＠보기표＠ 문단마다 양식의 <보기> 표·상자를 복제해 넣고, 바로 뒤 <보기> 문단들을 그 본문 칸으로 옮긴다."""
     if not counts:
         return 0
-    body = root.find("BODY")
-    host = find_bogi_host(body)
-    if host is None:
-        WARN.append("첫 <보기> 표를 찾지 못해 둘째 <보기>를 표로 바꾸지 못했습니다.")
+    bogi = cfg["bogi"]
+    src = source.ids.get(bogi["id"])
+    sparents = parent_map(source.root)
+    src_text = sparents.get(src) if src is not None else None
+    if src is None or src_text is None or src_text.tag != "TEXT":
+        WARN.append("양식의 <보기> 상자를 찾지 못해 <보기>를 문단으로 넣었습니다.")
         return 0
+    body = root.find("BODY")
     parents = parent_map(root)
-    holders = [p for p in body.iter("P") if plain(p) == BOGI_HOLDER]
-    shapes = [so for so in root.iter("SHAPEOBJECT")]
-    max_z = max([int(so.get("ZOrder", "0")) for so in shapes] or [0])
-    max_id = max([int(so.get("InstId", "0")) for so in shapes if so.get("InstId", "0").isdigit()] or [0])
+    holders = [p for p in body.iter("P") if own_text(p).strip() == BOGI_HOLDER]
+    idx = list(src_text).index(src)
     done = 0
     for holder, n in zip(holders, counts):
         parent = parents.get(holder)
@@ -360,29 +601,32 @@ def clone_bogi_tables(root, counts):
         i = siblings.index(holder)
         moved = [s for s in siblings[i + 1:i + 1 + n] if s.tag == "P"]
         if len(moved) != n:
-            WARN.append("둘째 <보기> 문단을 찾지 못해 표로 바꾸지 못했습니다.")
+            WARN.append("<보기> 문단을 찾지 못해 상자에 넣지 못했습니다.")
             continue
-        new_host = deepcopy(host)
-        table = new_host.find("TEXT/TABLE")
-        so = table.find("SHAPEOBJECT")
-        if so is not None:
-            max_z += 1
-            max_id += 1
-            so.set("ZOrder", str(max_z))
-            so.set("InstId", str(max_id))
-        cell = next((c for c in table.iter("CELL") if c.get("RowAddr") == "2"), None)
-        plist = cell.find("PARALIST") if cell is not None else None
+        text = deepcopy(src_text)
+        box = list(text)[idx]
+        for c in list(text):
+            if c is not box:
+                text.remove(c)
+        renumber_shapes(root, box)
+        if bogi.get("cell") is not None:
+            r, c = bogi["cell"]
+            cell = next((x for x in box.iter("CELL") if x.get("RowAddr") == str(r) and x.get("ColAddr") == str(c)), None)
+            plist = cell.find("PARALIST") if cell is not None else None
+        else:
+            lists = [(len(plain(pl)), pl) for pl in box.iter("PARALIST")]
+            plist = max(lists, key=lambda x: x[0])[1] if lists else None
         if plist is None:
-            WARN.append("<보기> 표의 본문 칸을 찾지 못했습니다.")
+            WARN.append("<보기> 상자의 본문 칸을 찾지 못했습니다.")
             continue
         old = list(plist)
-        # 칸 첫 문단 앞머리의 단 설정(COLDEF)은 살린다
+        keep = old[:bogi.get("keep", 0)]
         coldef = None
-        if old:
+        if old and not keep:
             t0 = old[0].find("TEXT")
             if t0 is not None and t0.find("COLDEF") is not None:
                 coldef = deepcopy(t0.find("COLDEF"))
-        for p in old:
+        for p in old[len(keep):]:
             plist.remove(p)
         for p in moved:
             parent.remove(p)
@@ -391,23 +635,98 @@ def clone_bogi_tables(root, counts):
             t0 = moved[0].find("TEXT")
             if t0 is not None and t0.find("COLDEF") is None:
                 t0.insert(0, coldef)
-        parent.insert(list(parent).index(holder), new_host)
-        parent.remove(holder)
+        for t in holder.findall("TEXT"):
+            holder.remove(t)
+        holder.append(text)
         done += 1
     return done
 
 
-def remove_stray(root, inst_ids):
-    """견본에만 있던 떠 있는 상자(InstId로 찾음)를 지운다."""
+def remove_by_inst(root, inst_ids):
+    """양식에만 있던 개체(InstId로 찾음: 견본 지문의 글상자·원래 <보기> 표 등)를 지운다."""
+    inst_ids = {x for x in inst_ids if x}
     if not inst_ids:
         return 0
     parents = parent_map(root)
     n = 0
     for el in list(root.find("BODY").iter()):
         so = el.find("SHAPEOBJECT")
-        if so is not None and el.tag != "TABLE" and so.get("InstId") in inst_ids and el in parents:
+        if so is not None and so.get("InstId") in inst_ids and el in parents:
             parents[el].remove(el)
             n += 1
+    return n
+
+
+def image_path(job, name):
+    p = Path(name)
+    for cand in ([p] if p.is_absolute() else []) + [Path(job) / name, Path(job) / "그림" / name, Path(job) / "파일추출" / name]:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def insert_pictures(document, images, cfg, source, job, project):
+    """＠그림k＠ 문단에 그림을 넣는다. 양식 지문에 그림이 있으면 그 그림의 놓임(글자처럼·정렬·여백)과 너비를 따른다."""
+    if not images:
+        return 0
+    import tr_objects
+    proto = None
+    if cfg.get("picture"):
+        proto = source.ids.get(cfg["picture"]["pic"])
+    body = document.root.find("BODY")
+    holders = {own_text(p).strip(): p for p in body.iter("P") if own_text(p).strip().startswith("＠그림")}
+    n = 0
+    for im in images:
+        p = holders.get(PIC_HOLDER.format(im["k"]))
+        if p is None:
+            continue
+        path = image_path(job, im["img"])
+        if path is None or path.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+            WARN.append(f"{im['where']}의 그림 파일 '{im['img']}'을 찾지 못했습니다(작업 폴더나 그 안 '그림' 폴더에 PNG·JPG로 두세요). 자리 글만 남겼습니다.")
+            for ch in p.findall("TEXT/CHAR"):
+                if ch.text and "＠그림" in ch.text:
+                    ch.text = f"[그림: {im['img']}]"
+            continue
+        name = f"그림{im['k']}{path.suffix.lower()}"
+        (Path(project) / "assets").mkdir(exist_ok=True)
+        shutil.copyfile(path, Path(project) / "assets" / name)
+        for t in p.findall("TEXT"):
+            for ch in list(t.findall("CHAR")):
+                if ch.text and "＠그림" in ch.text:
+                    t.remove(ch)
+        label = f"N_pic{im['k']}"
+        document.register(label, p, "paragraph")
+        op = {"target": label, "asset": name, "position": "end"}
+        avail = tr_objects._available_width(document, p)
+        if proto is not None and proto.find("SHAPEOBJECT/SIZE") is not None:
+            w = int(proto.find("SHAPEOBJECT/SIZE").get("Width", "0"))
+            if avail:
+                w = min(w, avail)
+            op["width_mm"] = max(w, 720) * 25.4 / 7200
+        else:
+            if avail:
+                op["width_mm"] = avail * 0.8 * 25.4 / 7200
+            p.set("ParaShape", centered_parashape(document.root.find("HEAD"), p.get("ParaShape")))
+        try:
+            tr_objects._insert_image(document, op)
+        except Exception as e:  # 그림 하나가 실패해도 나머지는 만든다
+            WARN.append(f"그림 '{im['img']}'을 넣지 못했습니다: {e}")
+            continue
+        pic = [x for x in p.iter("PICTURE")][-1]
+        if proto is not None:
+            pso, so = proto.find("SHAPEOBJECT"), pic.find("SHAPEOBJECT")
+            for k in ("TextWrap", "TextFlow"):
+                if pso.get(k):
+                    so.set(k, pso.get(k))
+            for tag in ("POSITION", "OUTSIDEMARGIN"):
+                src_el, dst_el = pso.find(tag), so.find(tag)
+                if src_el is not None and dst_el is not None:
+                    dst_el.attrib.update(src_el.attrib)
+            ls = proto.find("SHAPECOMPONENT/LINESHAPE") if proto.find("SHAPECOMPONENT/LINESHAPE") is not None else proto.find("LINESHAPE")
+            comp = pic.find("SHAPECOMPONENT")
+            if ls is not None and pic.find("LINESHAPE") is None and comp is not None:
+                pic.insert(list(pic).index(comp) + 1, deepcopy(ls))
+        n += 1
     return n
 
 
@@ -469,7 +788,7 @@ def apply_char_styles(root, mapping):
     return n
 
 
-# ---------------------------------------------------------------- [A] 구간 대괄호 (견본: 바탕화면 [A]_TR)
+# ---------------------------------------------------------------- [A] 구간 대괄호
 # 견본처럼 2열 3행 표를 단 왼쪽에 띄우고(글이 오른쪽으로 비켜 감), 가운데 줄에 [A]를 쓴다.
 # 위 가로선은 구간 첫 줄 글자 윗선 + 4.72pt, 아래 가로선은 끝 줄 글자 윗선 + 8.61pt (견본 실측).
 SPAN_RE = re.compile(r"\[(/?)([A-Z])\]")
@@ -513,18 +832,31 @@ def _head_add(lst, el):
     return new_id
 
 
-def ensure_bracket_head(root):
+def ensure_bracket_head(root, passage_p=None):
     head = root.find("HEAD")
     bfl, csl, psl = (head.find(".//" + n) for n in ("BORDERFILLLIST", "CHARSHAPELIST", "PARASHAPELIST"))
     ids = {k: _head_add(bfl, ET.fromstring(v)) for k, v in BR_FILLS.items()}
     ids["ps"] = _head_add(psl, ET.fromstring(BR_PARA))
-    base = next(c for c in csl if c.get("Id") == "4")         # 지문 글자(신명 중명조) → 1pt 빈 칸용
+    # 지문 글자 모양 → 1pt 빈 칸용
+    base_id = None
+    if passage_p is not None:
+        shapes = Counter(t.get("CharShape") for t in passage_p.findall("TEXT"))
+        base_id = shapes.most_common(1)[0][0] if shapes else None
+    base = next((c for c in csl if c.get("Id") == base_id), None)
+    if base is None:
+        base = next((c for c in csl if c.get("Id") == "4"), list(csl)[0])
     tiny = deepcopy(base)
     tiny.set("Height", "100")
     ids["tiny"] = _head_add(csl, tiny)
-    # [A] 글자는 견본처럼 문단 스타일 '기호 볼드_대괄호'(양식 63번, 글자 모양 52 한양신명조 굵게)
-    sym = next((s for s in head.iter("STYLE") if s.get("Name") == "기호 볼드_대괄호"), None)
-    ids["label_cs"], ids["label_st"] = (sym.get("CharShape"), sym.get("Id")) if sym is not None else ("52", "63")
+    # [A] 글자: 양식에 '…대괄호' 스타일이 있으면 그 스타일, 없으면 지문 글자를 굵게
+    sym = next((s for s in head.iter("STYLE") if "대괄호" in s.get("Name", "") and s.get("CharShape")), None)
+    if sym is not None:
+        ids["label_cs"], ids["label_st"] = sym.get("CharShape"), sym.get("Id")
+    else:
+        bold = deepcopy(base)
+        if bold.find("BOLD") is None:
+            bold.append(ET.Element("BOLD"))
+        ids["label_cs"], ids["label_st"] = _head_add(csl, bold), "0"
     return ids
 
 
@@ -551,13 +883,14 @@ def _remove_marker(p, marker):
     return False
 
 
-def extract_brackets(root):
-    """지문 문단(스타일 '지문')의 [A]…[/A] 표지를 지우고 구간 목록을 돌려준다.
+def extract_brackets(root, passage_ps):
+    """지문 문단의 [A]…[/A] 표지를 지우고 구간 목록을 돌려준다.
     구간 = {label, ps: 시작 문단 순번, os: 시작 글자 위치, pe, oe: 끝 문단·위치(그 글자 앞까지)}"""
     paras = body_paras(root)
+    wanted = set(id(p) for p in passage_ps)
     spans, opened = [], {}
     for i, p in enumerate(paras):
-        if p.get("Style") != "1":
+        if id(p) not in wanted:
             continue
         for _ in range(20):
             m = SPAN_RE.search(tr_core.Document.plain_text(p))
@@ -611,6 +944,37 @@ def bracket_table(label, v, h, wrap, ids, inst, z):
     return ET.fromstring(xml)
 
 
+def bracket_from_template(proto, label, v, h, wrap, inst, z):
+    """양식에 있던 [A] 괄호 표를 복제해 높이·위치·글자만 바꾼다(가운데 글자 줄 높이는 그대로, 나머지 줄이 나눠 가짐)."""
+    t = deepcopy(proto)
+    so = t.find("SHAPEOBJECT")
+    so.set("InstId", str(inst))
+    so.set("ZOrder", str(z))
+    so.set("TextWrap", wrap)
+    size, pos = so.find("SIZE"), so.find("POSITION")
+    h = int(h)
+    if size is not None:
+        size.set("Height", str(h))
+    if pos is not None:
+        pos.set("VertOffset", str(int(v)))
+        pos.set("VertRelTo", "Para")
+        pos.set("TreatAsChar", "false")
+    rows = t.findall("ROW")
+    lab = [r for r in rows if any(re.fullmatch(r"\s*\[?\s*[A-Z]\s*\]?\s*", plain(c) or "-") for c in r.findall("CELL"))]
+    others = [r for r in rows if r not in lab]
+    height = lambda r: max([int(c.get("Height", "0")) for c in r.findall("CELL")] or [0])
+    fixed = sum(height(r) for r in lab)
+    oh = [height(r) or 1 for r in others]
+    rest, tot = max(h - fixed, 100 * max(1, len(others))), sum(oh) or 1
+    for r, hh in zip(others, oh):
+        for c in r.findall("CELL"):
+            c.set("Height", str(int(rest * hh / tot)))
+    for c in t.iter("CHAR"):
+        if c.text and re.fullmatch(r"\s*\[?\s*[A-Z]\s*\]?\s*", c.text):
+            c.text = re.sub(r"[A-Z]", label, c.text)
+    return t
+
+
 def with_brackets(base, spans, params, ids):
     """base를 복사해 구간마다 괄호 표를 시작 문단 맨 앞에 붙인다. params[i]가 None이면 그 구간은 건너뜀."""
     root = deepcopy(base)
@@ -625,8 +989,11 @@ def with_brackets(base, spans, params, ids):
         inst += 1
         text = paras[s["ps"]].find("TEXT")
         if text is None:
-            text = ET.SubElement(paras[s["ps"]], "TEXT", {"CharShape": "4"})
-        text.insert(0, bracket_table(s["label"], prm["v"], prm["h"], prm["wrap"], ids, inst, z))
+            text = ET.SubElement(paras[s["ps"]], "TEXT", {"CharShape": ids["tiny"]})
+        if ids.get("proto") is not None:
+            text.insert(0, bracket_from_template(ids["proto"], s["label"], prm["v"], prm["h"], prm["wrap"], inst, z))
+        else:
+            text.insert(0, bracket_table(s["label"], prm["v"], prm["h"], prm["wrap"], ids, inst, z))
     return root
 
 
@@ -822,6 +1189,18 @@ def job_title(job):
     return name[:30] or "독서"
 
 
+def template_dir(name, kind="q"):
+    tpl = load_tpl_module()
+    name = (name or "").strip()
+    if not name:
+        label = "해설지" if kind == "hs" else "문제지"
+        raise RuntimeError(f"{label} 양식을 등록한 뒤 --template 옵션으로 이름을 지정해 주세요.")
+    d = tpl.template_path(name, kind)
+    if d is None:
+        raise RuntimeError(f"양식 '{name}'을 찾지 못했습니다. 화면에서 양식을 다시 골라 주세요.")
+    return tpl, d
+
+
 def run(a):
     job = Path(a.job).resolve()
     out_dir = job / "파일추출"
@@ -847,59 +1226,78 @@ def run(a):
         if len(q["선지"]) != 5:
             WARN.append(f"{a.start + i}번 선지가 {len(q['선지'])}개입니다.")
 
-    status("running", "양식 원고 만드는 중")
-    template = (TEMPLATE_DIR / "원고.md").read_text(encoding="utf-8-sig").replace("\r\n", "\n")
-    text, extra = build(data, template, a.start, a.cover or DEFAULT_COVER, a.gap)
-    (out_dir / "원고.md").write_text(text, encoding="utf-8", newline="\n")
+    status("running", "양식 읽는 중")
+    tplmod, tdir = template_dir(getattr(a, "template", ""))
+    cfg = tplmod.load_config(tdir)
+    TPL["cfg"] = cfg
+    TPL["sym"] = (cfg.get("stem_style") or {}).get("symbol", "")
+    gap = a.gap if a.gap is not None and a.gap >= 0 else cfg.get("item_gap_default", 2)
 
-    status("running", "TR 편집 명령 만드는 중")
-    request, report = compile_for_project(TEMPLATE_DIR, text, allow_large_delete=True)
-    operations, _, _ = tr_core.normalize_request(request)
-    xml = TEMPLATE_DIR / ".tr" / "source.xml"
-    document, failures = tr_core.apply_edits(tr_core.Document.read(xml, TEMPLATE_DIR), operations, strict=False,
-                                             rebuild=lambda: tr_core.Document.read(xml, TEMPLATE_DIR))
-    for number, _, error in failures:
-        WARN.append(f"적용 안 된 편집 {number}번째: {error}")
-
-    status("running", "<보기> 표·문항 번호 맞추는 중")
-    source = tr_core.Document.read(xml, TEMPLATE_DIR)
-    stray_ids = set()
-    for label in STRAY:
-        el = source.ids.get(label)
-        so = el.find("SHAPEOBJECT") if el is not None else None
-        if so is not None and so.get("InstId"):
-            stray_ids.add(so.get("InstId"))
-    remove_stray(document.root, stray_ids)
-    cloned = clone_bogi_tables(document.root, extra)
-    set_number_start(document.root, a.start)
-    apply_char_styles(document.root, learn_char_styles(source.root))
-    spans = extract_brackets(document.root)
-    pm = load_pymupdf() if spans else None
-    if spans and pm is None:
-        WARN.append("PDF 줄 위치를 잴 PyMuPDF(업무용\\tr_lib)를 찾지 못해 [A] 괄호를 넣지 못했습니다.")
-        spans = []
-    ids = ensure_bracket_head(document.root) if spans else None
-
-    target = unique(out_dir / f"{job_title(job)}_문제지.hwp")
-    placed = 0
     with tempfile.TemporaryDirectory(prefix="dokseo-hwp-") as tmp:
         tmp = Path(tmp)
+        project = tmp / "양식"
+        shutil.copytree(tdir, project, ignore=shutil.ignore_patterns("원본보기.pdf", "*.log"))
+        xml = project / ".tr" / "source.xml"
+        source = tr_core.Document.read(xml, project)
+        TPL["src"] = source
+
+        status("running", "양식 원고 만드는 중")
+        template = (project / ".tr" / "manuscript.md").read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+        text, extra, images = build_generic(data, template, cfg, a.start, a.cover, gap, job)
+        (out_dir / "원고.md").write_text(text, encoding="utf-8", newline="\n")
+
+        status("running", "TR 편집 명령 만드는 중")
+        request, report = compile_for_project(project, text, allow_large_delete=True)
+        if not report.complete:
+            raise RuntimeError("양식 원고의 끝 표시가 없습니다. 한글 파일을 다시 등록해 주세요.")
+        operations, _, _ = tr_core.normalize_request(request)
+        document, failures = tr_core.apply_edits(tr_core.Document.read(xml, project), operations, strict=False,
+                                                 rebuild=lambda: tr_core.Document.read(xml, project))
+        for number, _, error in failures:
+            WARN.append(f"적용 안 된 편집 {number}번째: {error}")
+
+        status("running", "<보기>·그림·스타일·문항 번호 맞추는 중")
+        roles = strip_tags(document.root, cfg)
+        gone = [r.get("inst") for r in cfg.get("removed", [])]
+        if cfg.get("bogi") and cfg["bogi"].get("kind") == "container":
+            gone.append(cfg["bogi"].get("inst"))
+        if cfg.get("bracket"):
+            gone.append(cfg["bracket"].get("inst"))
+        remove_by_inst(document.root, gone)
+        placed_bogi = place_bogi(document.root, source, cfg, extra) if extra else 0
+        pics = insert_pictures(document, images, cfg, source, job, project)
+        set_number_start(document.root, a.start)
+        apply_char_styles(document.root, learn_char_styles(source.root))
+        passage_ps = roles.get("passage", [])
+        spans = extract_brackets(document.root, passage_ps)
+        pm = load_pymupdf() if spans else None
+        if spans and pm is None:
+            WARN.append("PDF 줄 위치를 잴 PyMuPDF(업무용\\tr_lib)를 찾지 못해 [A] 괄호를 넣지 못했습니다.")
+            spans = []
+        ids = ensure_bracket_head(document.root, passage_ps[0] if passage_ps else None) if spans else None
+        if ids is not None and cfg.get("bracket") and cfg["bracket"].get("tag") == "TABLE":
+            proto = source.ids.get(cfg["bracket"]["id"])
+            ids["proto"] = proto if proto is not None and proto.find("SHAPEOBJECT") is not None else None
+
+        target = unique(out_dir / f"{job_title(job)}_문제지.hwp")
+        placed = 0
         if spans:
             root, (staged, pdf, verify), placed = fit_brackets(document.root, spans, ids, tmp, pm)
         else:
             status("running", "한글로 저장하는 중 (한글이 잠시 실행됩니다)")
             root, (staged, pdf, verify) = hangul_build(document.root, tmp, "")
-        expected = tr_core.Document(root, TEMPLATE_DIR)
-        tr_core.check_native(expected, tr_core.Document.read(verify, TEMPLATE_DIR))
+        expected = tr_core.Document(root, project)
+        tr_core.check_native(expected, tr_core.Document.read(verify, project))
         tr_core.check_file_format(staged)
         shutil.copyfile(staged, target)
         if pdf.is_file():
             shutil.copyfile(pdf, target.with_suffix(".pdf"))
     pages = pdf_pages(target.with_suffix(".pdf"))
     groups = data["지문"]
-    summary = (f"지문 {len(groups)}묶음 {sum(len(g['문단']) for g in groups)}문단 · 문항 {len(data['문항'])}개"
-               f"({a.start}~{a.start + len(data['문항']) - 1}번)" + (f" · <보기> 표 {1 + cloned}개" if any(q['보기'] for q in data['문항']) else "")
-               + (f" · [A] 괄호 {placed}개" if placed else "") + (f" · {pages}쪽" if pages else ""))
+    nbogi = sum(1 for q in data["문항"] if q["보기"])
+    summary = (f"양식 {cfg.get('name') or tdir.name} · 지문 {len(groups)}묶음 {sum(len(g['문단']) for g in groups)}문단 · 문항 {len(data['문항'])}개"
+               f"({a.start}~{a.start + len(data['문항']) - 1}번)" + (f" · <보기> {placed_bogi if cfg.get('bogi') and cfg['bogi'].get('kind') == 'container' else nbogi}개" if nbogi else "")
+               + (f" · 그림 {pics}개" if images else "") + (f" · [A] 괄호 {placed}개" if placed else "") + (f" · {pages}쪽" if pages else ""))
     status("done", "완료", hwp=str(target), pdf=str(target.with_suffix(".pdf")), pages=pages,
            summary=summary, warnings=list(dict.fromkeys(WARN)), source=src.name)
     log(job, f"한글 파일 추출 완료: 파일추출\\{target.name} — {summary}")
@@ -915,15 +1313,16 @@ def log(job, msg):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="독서 지문 제작기 → OMEGA 독서 문제지 한글 파일")
+    ap = argparse.ArgumentParser(description="등록한 양식으로 한글 문제지·해설지 만들기")
     ap.add_argument("--job", required=True, help="작업 폴더(결과\\…)")
     ap.add_argument("--start", type=int, default=1, help="첫 문항 번호")
     ap.add_argument("--cover", default="", help="표지 문구")
-    ap.add_argument("--gap", type=int, default=2, help="문항 사이 빈 줄 수")
+    ap.add_argument("--gap", type=int, default=-1, help="문항 사이 빈 줄 수(-1이면 양식대로)")
+    ap.add_argument("--template", default="", help="등록한 문제지 또는 해설지 양식 이름(필수)")
     ap.add_argument("--kind", choices=["q", "hs"], default="q", help="q = 문제지, hs = 해설지(해설지추출.py)")
     a = ap.parse_args()
     a.start = max(1, min(99, a.start))
-    a.gap = max(0, min(12, a.gap))
+    a.gap = -1 if a.gap < 0 else min(12, a.gap)
     try:
         if a.kind == "hs":
             # 서버는 py -I로 부르므로(스크립트 폴더가 sys.path에 없음) 파일 경로로 읽는다

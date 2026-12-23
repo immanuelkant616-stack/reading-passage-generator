@@ -1017,6 +1017,7 @@ def parse_manuscript(text):
                     info["version"] = int(version.group(1))
             if stripped == END_MARK and number == last_content_line:
                 info["complete"] = True
+                info["end_at"] = number
             if stripped.startswith(FURNITURE_MARK[:10]):
                 info["furniture_at"] = number
             if "-->" not in stripped[4:]:

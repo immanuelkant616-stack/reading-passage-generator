@@ -141,8 +141,8 @@ function setPane(el, key, html, ver) {
 // ── 그리기 ─────────────────────────────────────────────────
 const STEPS = [['구조설계', '구조 설계'], ['구조검토', '구조 검토'], ['집필', '지문 집필'], ['검토', '지문 검토'], ['문항제작', '문항 제작'], ['블라인드풀이', '블라인드 풀이'], ['문항검토', '문항 검토'], ['최종검토', '최종 검토'], ['해설작성', '해설 작성'], ['해설검토', '해설 검토'], ['완료', '완료']];
 // 상태.txt의 단계 이름 → 진행 표시줄 칸 번호
-const PHASE_STEP = { '구조설계': 0, '구조설계분석': 0, '샘플분석': 1, '구조검토': 1, '집필': 2, '검토': 3, '문항제작': 4, '블라인드풀이': 5, '문항검토': 6, '최종검토': 7, '해설작성': 8, '해설검토': 9 };
-const STRUCT_PHASES = ['구조설계', '구조설계분석', '샘플분석', '구조검토'];
+const PHASE_STEP = { '첨부요약': 0, '자료조사': 0, '구조설계': 0, '구조설계분석': 0, '샘플분석': 1, '구조검토': 1, '집필': 2, '검토': 3, '문항제작': 4, '블라인드풀이': 5, '문항검토': 6, '최종검토': 7, '해설작성': 8, '해설검토': 9 };
+const STRUCT_PHASES = ['첨부요약', '자료조사', '구조설계', '구조설계분석', '샘플분석', '구조검토'];
 
 function hsVerdict(t) { const m = /Status\W{0,8}(APPROVE|REVISE)/i.exec(t || ''); return m ? m[1].toUpperCase() : ''; }
 // 해설 단계 칸에 붙는 작은 글씨
@@ -159,7 +159,7 @@ function renderStepsReview(js) {
   let cur = 1;
   if (allDone) cur = 99;
   else if (run) cur = js.phase === '세트검토' ? 1 : /^AI/.test(js.phase) ? 3 : js.phase === '최종검토' ? 5 : /^해설/.test(js.phase) ? 6 : 1;
-  else if (js.final) cur = js.frOk ? 6 : 5;
+  else if (js.final) cur = js.frOk && !js.frFlag ? 6 : 5;
   else if (js.decide === 'reviewed') cur = 2;
   else if (rm.aiReq && rm.reviewed) cur = 3;
   const vv = v => v === 'APPROVE' ? '승인' : v === 'REVISE' ? '수정' : '';
@@ -168,7 +168,7 @@ function renderStepsReview(js) {
     js.decide === 'reviewed' ? [vv(rm.pVerdict), rm.hasItems ? vv(rm.iVerdict) : ''].filter(Boolean).join('·') : '',
     run && /^AI/.test(js.phase) ? '→ v' + js.cur : '',
     js.final ? '확정' : '',
-    js.phase === '최종검토' && run ? 'v' + js.cur : (js.frOk && js.frs.length ? frVerdict(js.fr) : (js.final ? '대기' : '')),
+    js.phase === '최종검토' && run ? 'v' + js.cur : (js.frFlag ? `지적 ${js.frFlag}건` : js.frOk && js.frs.length ? frVerdict(js.fr) : (js.final ? '대기' : '')),
     hsSubs(js, run).filter(Boolean).join(' · '), ''];
   $('steps').innerHTML = RSTEPS.map((t, i) => {
     const done = i < cur, now = i === cur;
@@ -194,7 +194,7 @@ function renderSteps(js) {
     js.ivs.length ? 'v' + (js.phase === '문항제작' && run ? js.cur : last(js.ivs)) : '',
     js.phase === '블라인드풀이' && run ? 'v' + js.cur : '',
     js.final ? '승인' : (js.phase === '문항검토' && run ? 'v' + js.cur : ''),
-    js.phase === '최종검토' && run ? 'v' + js.cur : (js.frOk && js.frs.length ? frVerdict(js.fr) : (js.final ? '대기' : '')),
+    js.phase === '최종검토' && run ? 'v' + js.cur : (js.frFlag ? `지적 ${js.frFlag}건` : js.frOk && js.frs.length ? frVerdict(js.fr) : (js.final ? '대기' : '')),
     ...hsSubs(js, run),
     '',
   ] : ['', '', '', '', '', '', '', '', '', '', ''];
@@ -223,12 +223,16 @@ function renderLive(js) {
 function renderButtons(js) {
   const run = !!(js && js.running);
   $('btnExport').disabled = !(js && js.canExport);
-  $('btnExport').title = js && js.canExport ? '지문·문항(문제지) 또는 해설(해설지)을 OMEGA 양식의 한글 파일로 만듭니다' : '문항까지 나오면 한글 파일로 추출할 수 있습니다';
+  $('btnExport').title = js && js.canExport ? '지문·문항(문제지) 또는 해설(해설지)을 한글 파일로 만듭니다. 직접 등록한 한글 양식에 맞춥니다' : '문항까지 나오면 한글 파일로 추출할 수 있습니다';
   $('btnStart').disabled = run;
   $('btnCont').disabled = run || !js;
   $('btnStop').disabled = !run;
   $('btnStop').classList.toggle('armed', run && js.stopRequested);
   $('stopLabel').textContent = run && js.stopRequested ? '즉시 정지' : '정지';
+  // 입력·실행 창을 닫았을 때 왼쪽 띠의 작은 단추도 같은 상태로
+  $('leftCont').disabled = $('btnCont').disabled; $('leftStop').disabled = $('btnStop').disabled;
+  $('leftStop').classList.toggle('armed', run && js.stopRequested); $('leftStop').title = run && js.stopRequested ? '즉시 정지' : '정지 (한 번 더 누르면 즉시 정지)';
+  $('leftDot').hidden = !run;
 }
 
 function fillVer(sel, vers, want) {
@@ -270,6 +274,11 @@ function renderDecide(js) {
 function tabTitle(id, html) { const el = $(id); if (el.innerHTML !== html) el.innerHTML = html; }
 
 function render(js) {
+  renderMain(js);
+  if (typeof chTick === 'function') chTick(js);   // 작업방 제목의 캐릭터와 채팅창(chat.js)
+  fxRestore(); fxRender();   // 오른쪽 형식 검토 창(작업이 바뀌면 그 작업의 마지막 결과)
+}
+function renderMain(js) {
   S.last = js;
   renderSteps(js); renderLive(js); renderButtons(js);
   const ok = '<span class="ok">✓</span>';
@@ -286,20 +295,20 @@ function render(js) {
     return;
   }
   fillVer($('svSel'), js.svs, S.sv); fillVer($('pvSel'), js.pvs, S.pv); fillVer($('ivSel'), js.ivs, S.iv); fillVer($('hvSel'), js.hvs || [], S.hv);
-  tabTitle('tabView', js.final && js.frOk ? '✓ 최종 지문·문항' : js.final ? '최종 지문·문항' : '지문·문항');
+  tabTitle('tabView', js.final && js.frOk && !js.frFlag ? '✓ 최종 지문·문항' : js.final ? '최종 지문·문항' : '지문·문항');
   tabTitle('tabSd', '구조 설계' + (js.sv ? ' v' + js.sv : '') + (js.sApproved && js.sv === last(js.svs) ? ok : ''));
   tabTitle('tabPw', '지문 제작' + (js.pv ? ' v' + js.pv : '') + (js.pApproved && js.pv === last(js.pvs) ? ok : ''));
   tabTitle('tabPr', '지문 검토' + (js.pv ? ' v' + js.pv : ''));
   tabTitle('tabIw', '문항 제작' + (js.iv ? ' v' + js.iv : '') + (js.final && js.iv === last(js.ivs) ? ok : ''));
   tabTitle('tabIr', '문항 검토' + (js.iv ? ' v' + js.iv : ''));
-  tabTitle('tabFr', '최종 검토' + (js.frs.length ? ' v' + last(js.frs) : '') + (js.frOk && js.frs.length ? ok : ''));
+  tabTitle('tabFr', '최종 검토' + (js.frs.length ? ' v' + last(js.frs) : '') + (js.frOk && !js.frFlag && js.frs.length ? ok : ''));
   tabTitle('tabHs', '해설' + (js.hv ? ' v' + js.hv : '') + (js.hsOk && js.hv === last(js.hvs) ? ok : ''));
   const rmode = !!js.reviewMode;
   $('tabSd').hidden = rmode; if (rmode && S.tab === 'sd') selectTab('view');
   verLabels(rmode);
   if (rmode) {
     const sv = n => n ? ' · 세트 v' + n : '';
-    tabTitle('tabView', js.final && js.frOk ? '✓ 최종 지문·문항' : js.final ? '최종 지문·문항' : '세트' + (js.rm && js.rm.setV ? ' v' + js.rm.setV : ''));
+    tabTitle('tabView', js.final && js.frOk && !js.frFlag ? '✓ 최종 지문·문항' : js.final ? '최종 지문·문항' : '세트' + (js.rm && js.rm.setV ? ' v' + js.rm.setV : ''));
     tabTitle('tabPw', 'AI 지문 수정' + sv(js.pv)); tabTitle('tabPr', '지문 검토' + sv(js.pv));
     tabTitle('tabIw', 'AI 문항 수정' + sv(js.iv)); tabTitle('tabIr', '문항 검토' + sv(js.iv));
   }
@@ -318,10 +327,18 @@ function render(js) {
   const sdSrc = S.sdSeg === 'r' ? js.sr : S.sdSeg === 'a' ? js.sa : js.sd;
   setPane($('bodySd'), S.sdSeg + '|' + sdSrc, `<div class="wrap">${md(sdSrc)}</div>`, ver + ':s' + js.sv + S.sdSeg);
   setPane($('bodyPw'), js.pw, `<div class="wrap">${md(js.pw)}</div>`, ver + ':p' + js.pv);
-  setPane($('bodyPr'), js.pr, `<div class="wrap">${md(js.pr)}</div>`, ver + ':p' + js.pv);
+  // 지문 검토: 원문(왼쪽)과 지적(오른쪽)을 두 단으로 — 원문이 없거나 아직 검토 전이면 예전처럼 글로
+  const prTwo = rvHtml('p', js.pr, js.prSrc, '', js.px, `${js.reviewMode ? '세트' : '지문'} v${js.pv || ''} 지문 검토`, { proofScope: js.reviewMode ? 'p' : '' });
+  const prHtml = prTwo || (md(js.pr) + proofSep(js.px, js.reviewMode ? '세트 전체' : '지문'));
+  setPane($('bodyPr'), js.pr + '|' + js.px + '|' + js.prSrc, `<div class="wrap${prTwo ? ' rv-wrap' : ''}">${prHtml}</div>`, ver + ':p' + js.pv);
+  if (prTwo) rvMount($('bodyPr'));
   setPane($('bodyIw'), js.iw, `<div class="wrap">${md(js.iw)}</div>`, ver + ':i' + js.iv);
-  const irHtml = md(js.ir) + (js.solve ? `<div class="sep">블라인드 풀이 — 출제자의 정답·해설을 보지 않은 풀이자의 결과</div>${md(js.solve)}` : '');
-  setPane($('bodyIr'), js.ir + '|' + js.solve, `<div class="wrap">${irHtml}</div>`, ver + ':i' + js.iv);
+  // 문항 검토: 문항 원문(+표지를 넣은 지문)과 지적을 두 단으로. 블라인드 풀이는 그 아래 그대로
+  const irTwo = rvHtml('i', js.ir, js.irSrc, js.irPass, js.ipx, `${js.reviewMode ? '세트' : '문항'} v${js.iv || ''} 문항 검토`, { proofScope: js.reviewMode ? 'i' : '' });
+  const solveHtml = js.solve ? `<div class="sep">블라인드 풀이 — 출제자의 정답·해설을 보지 않은 풀이자의 결과</div>${md(js.solve)}` : '';
+  const irHtml = (irTwo || (md(js.ir) + proofSep(js.ipx, js.reviewMode ? '세트 전체' : '발문·선지·<보기>'))) + solveHtml;
+  setPane($('bodyIr'), js.ir + '|' + js.solve + '|' + js.ipx + '|' + js.irSrc + '|' + js.irPass, `<div class="wrap${irTwo ? ' rv-wrap' : ''}">${irHtml}</div>`, ver + ':i' + js.iv);
+  if (irTwo) rvMount($('bodyIr'));
   const frHtml = md(js.fr) + (js.userEdits && js.userEdits.trim() ? `<div class="sep">사용자 직접 수정 내역 — 제작자는 유지하고, 검토자는 포함해서 검토합니다</div>${md(js.userEdits)}` : '');
   setPane($('bodyFr'), js.fr + '|' + js.userEdits, `<div class="wrap">${frHtml}</div>`, ver + ':f' + last(js.frs));
   const hv = hsVerdict(js.hr), hvEl = $('hsVerdict');
@@ -353,6 +370,8 @@ async function poll() {
     const q = S.newMode ? '' : (S.job || '__latest__');
     const st = await api.get(`/api/state?job=${encodeURIComponent(q)}&sv=${S.sv}&pv=${S.pv}&iv=${S.iv}&hv=${S.hv || 0}`);
     S.fails = 0; $('banner').hidden = true;
+    // 묻는 사이에 [새 지문]·다른 작업으로 바뀌었으면 늦게 온 답은 버린다(옛 입력이 새 지문 칸을 다시 채우지 않게)
+    if ((S.newMode ? '' : (S.job || '__latest__')) !== q) { setTimeout(poll, 0); return; }
     const js = st.job;
     if (js) {
       if (S.job !== js.job) { S.job = js.job; S.cache = {}; }
@@ -373,14 +392,16 @@ async function poll() {
 async function loadInputs(job) {
   try {
     const r = await api.get('/api/inputs?job=' + encodeURIComponent(job));
+    if (S.newMode || S.job !== job) return;
     $('topic').value = r.topic || ''; $('sample').value = r.sample || ''; $('optType').value = String(r.type || 0);
     $('req').value = r.req || ''; S.reqSaved = r.req || ''; reqBadge();
+    S.attach = r.attach || null; if (window.AT_READY) setAttach(S.attach);
   } catch (e) { /* 입력 파일이 없으면 그대로 둔다 */ }
   S.inputsFor = job;
 }
 
 function payload() {
-  return { topic: $('topic').value, req: $('req').value, sample: $('sample').value, type: +$('optType').value, model: $('optModel').value, effort: $('optEffort').value, maxRounds: +$('optMax').value || 0 };
+  return { attach: window.AT_READY ? attachPayload() : null, topic: $('topic').value, req: $('req').value, sample: $('sample').value, type: +$('optType').value, provider: $('optProvider') ? $('optProvider').value : 'claude', model: $('optModel').value, effort: $('optEffort').value, maxRounds: +$('optMax').value || 0 };
 }
 
 function selectTab(t) {
@@ -391,13 +412,15 @@ function selectTab(t) {
   // 버전 고르기는 지금 탭에 맞는 것만 보인다
   document.querySelectorAll('.ver[data-for]').forEach(v => { v.hidden = !v.dataset.for.split(' ').includes(t); });
   if (t === 'log') { const b = $('paneLog'); b.scrollTop = b.scrollHeight; }
+  // 두 단 검토 화면은 보일 때 자리를 다시 맞춘다(숨어 있을 때는 크기가 0)
+  const pe = $(map[t]); if (pe && typeof rvQueue === 'function') pe.querySelectorAll('.rv').forEach(rvQueue);
 }
 
 function resetView() { S.sv = 0; S.pv = 0; S.iv = 0; S.hv = 0; S.cache = {}; selectTab('view'); }
 
 function enterNewMode(clearImport) {
   S.newMode = true; S.job = null; S.inputsFor = null; S.runJob = null; S.wasRunning = false;
-  $('topic').value = ''; $('sample').value = ''; $('req').value = ''; S.reqSaved = ''; reqBadge(); $('optType').value = '0'; if (clearImport) setImport(null);
+  $('topic').value = ''; $('sample').value = ''; $('req').value = ''; S.reqSaved = ''; reqBadge(); $('optType').value = '0'; S.attach = null; if (window.AT_READY) setAttach(null); if (clearImport) setImport(null);
   resetView(); S.jobsKey = ''; render(null); poll();
   $('topic').focus();
 }
@@ -409,10 +432,10 @@ function toast(msg, ms = 3600) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
 
-function ask(title, msg, buttons) {
+function ask(title, msg, buttons, cls = '') {
   return new Promise(resolve => {
     $('modalTitle').textContent = title; $('modalMsg').textContent = msg;
-    const box = $('modalBtns'); box.innerHTML = '';
+    const box = $('modalBtns'); box.innerHTML = ''; box.className = 'modal-btns ' + cls;
     const done = v => { $('modal').hidden = true; document.removeEventListener('keydown', onKey); resolve(v); };
     const onKey = e => { if (e.key === 'Escape') done(undefined); };
     buttons.forEach(b => {
@@ -421,7 +444,7 @@ function ask(title, msg, buttons) {
       el.onclick = () => done(b.v); box.appendChild(el);
     });
     document.addEventListener('keydown', onKey);
-    $('modal').hidden = false; box.lastChild.focus();
+    $('modal').hidden = false; (cls === 'stack' ? box.firstChild : box.lastChild).focus();
   });
 }
 
@@ -441,7 +464,12 @@ async function guard(fn) { try { await fn(); } catch (e) { toast(e.message || St
 // ── 버튼 ───────────────────────────────────────────────────
 $('btnStart').onclick = () => guard(async () => {
   const imp = S.importSet;
-  if (!imp && !$('topic').value.trim()) { toast('① 소재를 먼저 입력해 주세요. (남이 만든 세트를 검토하려면 [✎ 검토할 지문·문항 넣기])'); $('topic').focus(); return; }
+  if (!imp && !$('topic').value.trim() && !attachPayload()) {
+    // 이미 만들어진 지문을 검토할 때는 소재가 필요 없다 — 검토할 세트를 넣는 창으로 바로 안내
+    const go = await ask('소재가 비어 있습니다', '새 지문을 만들려면 ① 소재를 적거나 파일을 첨부해야 합니다.\n이미 만들어진 지문(·문항)을 검토하려는 것이라면 소재 없이, 그 지문·문항을 넣고 바로 시작할 수 있습니다.', [{ t: '소재 입력하기' }, { t: '검토할 지문·문항 넣기', v: true, cls: 'btn-navy' }]);
+    if (go) openEditor({ stage: 'import' }); else $('topic').focus();
+    return;
+  }
   if (!imp && !$('sample').value.trim()) {
     const ok = await ask('샘플 없이 시작할까요?', '③ 샘플이 비어 있습니다.\n샘플 없이 일반 기출 수준을 기준으로 시작할까요?', [{ t: '취소' }, { t: '샘플 없이 시작', v: true, cls: 'btn-navy' }]);
     if (!ok) { $('sample').focus(); return; }
@@ -502,7 +530,7 @@ $('btnStop').onclick = () => guard(async () => {
 $('btnNew').onclick = () => guard(async () => {
   const js = S.last;
   if (S.newMode) {
-    if (($('topic').value.trim() || $('req').value.trim() || $('sample').value.trim() || S.importSet)) {
+    if ((attachPayload() || $('topic').value.trim() || $('req').value.trim() || $('sample').value.trim() || S.importSet)) {
       const ok = await ask('새 지문', '입력 칸을 모두 비울까요?', [{ t: '취소' }, { t: '비우기', v: true, cls: 'btn-navy' }]);
       if (!ok) return;
     }
@@ -564,10 +592,57 @@ document.querySelectorAll('[data-clear]').forEach(b => { b.onclick = () => { con
 function reqBadge() { const b = $('reqBadge'); if (b) b.hidden = S.newMode || !S.job || $('req').value.trim() === (S.reqSaved || '').trim(); }
 $('req').addEventListener('input', reqBadge);
 
-// 모델·노력·최대 회차는 다음에 열어도 그대로
-for (const id of ['optModel', 'optEffort', 'optMax']) {
+// AI 엔진·모델·노력·최대 회차는 다음에 열어도 그대로
+const PROVIDER_MODELS = {
+  claude: [
+    ['', '기본 모델'],
+    ['opus', 'opus'],
+    ['sonnet', 'sonnet 5.6'],
+    ['haiku', 'haiku (시험용)']
+  ],
+  gemini: [
+    ['', '기본 모델 (계정 기본값 · 추천)'],
+    ['gemini-4-hydrogen-medium', 'Gemini 4 Hydrogen (Medium)'],
+    ['gemini-4-hydrogen-high', 'Gemini 4 Hydrogen (High)'],
+    ['gemini-4-neon-medium', 'Gemini 4 Neon (Medium · Pro+)'],
+    ['gemini-4-neon-high', 'Gemini 4 Neon (High · Pro+)'],
+    ['gemini-4-carbon-high', 'Gemini 4 Carbon (High · Pro+)'],
+    ['gemini-pro-orchestrator', 'Gemini Pro Orchestrator (Pro+)']
+  ]
+};
+function syncProviderUI(provider) {
+  const p = provider === 'gemini' ? 'gemini' : 'claude';
+  const sel = $('optModel');
+  const list = PROVIDER_MODELS[p];
+  sel.innerHTML = '';
+  for (const [val, label] of list) {
+    const o = document.createElement('option');
+    o.value = val; o.textContent = label;
+    sel.appendChild(o);
+  }
+  const savedModel = localStorage.getItem('dokseo.optModel.' + p) ?? (p === 'claude' ? localStorage.getItem('dokseo.optModel') : '');
+  sel.value = list.some(([v]) => v === savedModel) ? savedModel : '';
+}
+if ($('optProvider')) {
+  const savedProvider = localStorage.getItem('dokseo.optProvider');
+  if (savedProvider === 'gemini' || savedProvider === 'claude') $('optProvider').value = savedProvider;
+  syncProviderUI($('optProvider').value);
+  $('optProvider').addEventListener('change', () => {
+    const p = $('optProvider').value;
+    localStorage.setItem('dokseo.optProvider', p);
+    syncProviderUI(p);
+  });
+  $('optModel').addEventListener('change', () => {
+    const p = $('optProvider').value;
+    localStorage.setItem('dokseo.optModel.' + p, $('optModel').value);
+    if (p === 'claude') localStorage.setItem('dokseo.optModel', $('optModel').value);
+  });
+}
+for (const id of ['optEffort', 'optMax']) {
   const saved = localStorage.getItem('dokseo.' + id);
-  if (saved !== null) $(id).value = saved;
+  // 목록에 없는 회차(전에 직접 적은 수)는 항목을 만들어 그대로 쓴다
+  if (saved !== null && id === 'optMax' && /^\d{1,2}$/.test(saved) && ![...$(id).options].some(o => o.value === String(+saved))) $(id).add(new Option(+saved, +saved));
+  if (saved !== null) $(id).value = id === 'optMax' ? String(+saved || 0) : saved;
   $(id).addEventListener('change', () => localStorage.setItem('dokseo.' + id, $(id).value));
 }
 
@@ -576,11 +651,14 @@ const ED_STAGE = { passage: '지문 단계', items: '문항 단계', final: '최
 function renderEditBar(js) {
   const b = $('btnEdit'), fr = $('btnFinalReview'), note = $('vbNote');
   $('btnImportClear').hidden = !!js || !S.importSet;
+  // 검토 모드(넣은 세트)에서는 ① 소재가 선택 사항
+  const opt = !!S.importSet && (!js || !!js.reviewMode); $('topicOpt').hidden = !opt; $('atRow').hidden = opt;
+  $('topic').placeholder = opt ? '검토 모드에서는 비워 둬도 됩니다 — 적으면 검토자가 소재·의도를 참고합니다.' : '예) 직관주의에 대한 반발로서 힐베르트의 형식주의\n쟁점·대립 축·꼭 들어갈 개념을 자유롭게 적어 주세요.';
   if (!js) {
     b.hidden = false; b.disabled = !!S.editing;
     b.textContent = S.importSet ? '✎ 넣은 지문·문항 고치기' : '✎ 검토할 지문·문항 넣기';
     b.title = '남이 만든 지문·문항 세트를 넣고 [▶ 시작]을 누르면, 처음부터 만들지 않고 검토 모드(지문 검토 ‖ 문항 검토 → 사용자 결정)로 진행합니다';
-    fr.hidden = true;
+    fr.hidden = true; $('btnRewind').hidden = true;
     const t = S.importSet ? `검토 모드 — 지문 ${S.importSet.passage.replace(/\s/g, '').length}자${S.importSet.items.trim() ? ' · 문항 ' + itemCount(S.importSet.items) + '개' : ''} 넣음` : '';
     if (note.textContent !== t) note.textContent = t;
     note.className = 'vb-note' + (t ? ' warn' : '');
@@ -591,6 +669,7 @@ function renderEditBar(js) {
   b.disabled = !st || S.editing;
   b.textContent = st && js.running ? '✎ 일시 정지하고 직접 수정' : '✎ 직접 수정';
   b.title = !st ? '지문 v1이 나온 뒤부터 직접 고칠 수 있습니다' : st === 'final' && !js.running ? '최종본을 자유롭게 고칩니다(정지 없음). 고친 뒤 [최종 검토 요청]을 누르면 최종 검토만 다시 합니다.' : '진행 중이면 일시 정지하고, 저장하면 고친 내용까지 포함해 검토를 이어 갑니다.';
+  const rw = $('btnRewind'); rw.hidden = !js || !js.editStage && !js.final; rw.disabled = !!S.editing;
   fr.hidden = !(js && js.final && !js.running);
   fr.textContent = js && js.final && !js.frOk ? '최종 검토 요청' : '최종 검토 다시';
   fr.classList.toggle('btn-navy', !!(js && js.final && !js.frOk)); fr.classList.toggle('btn-line', !(js && js.final && !js.frOk));
@@ -633,18 +712,26 @@ function openEditor(r) {
   ED.prop = { p: r.proposalP || '', i: r.proposalI || '', a: r.proposalA || '' };
   $('edPropP').hidden = !ED.prop.p; $('edPropI').hidden = !ED.prop.i || !hasItems;
   ED.fb = r.stage === 'set' ? [['p', '지문 검토', r.reviewP], ['i', '문항 검토', r.reviewI]].filter(x => x[2]) : r.stage === 'final' && r.reviewF ? [['f', '최종 검토', r.reviewF]] : [];
-  $('edFbBtn').hidden = !ED.fb.length;
-  $('edFbSeg').innerHTML = ED.fb.map((x, i) => `<button data-fb="${x[0]}" class="${i ? '' : 'on'}">${x[1]}</button>`).join('');
-  $('edFbSeg').querySelectorAll('[data-fb]').forEach(b => { b.onclick = () => showFb(b.dataset.fb); });
+  PX.ed = null; ED.fbCur = ''; $('edPxBtn').disabled = false;
+  // 제작 중에 자동으로 돈 형식(문장) 검토(같은 판)가 있으면 피드백 칸에 '형식 검토'로 넣는다([적용] 가능)
+  if (String(r.proofX || '').trim()) { PX.ed = { state: 'done', text: r.proofX, rows: proofRows(r.proofX), loop: true }; ED.fb.push(['x', '형식 검토', '']); }
+  renderFbSeg();
   showFb(ED.fb.length ? ED.fb[0][0] : ''); edFbOpen(r.stage === 'set' && ED.fb.length > 0);
   $('edSym').hidden = true; S.edFocus = 'edPassage';
   ED.orig = edValue(); edDirty();
   S.editing = true; renderDecide(S.last);
   $('edModal').hidden = false; $('edPassage').focus(); $('edPassage').setSelectionRange(0, 0); $('edPassage').scrollTop = 0;
 }
+function renderFbSeg() {
+  $('edFbBtn').hidden = !ED.fb.length;
+  $('edFbSeg').innerHTML = ED.fb.map((x, i) => `<button data-fb="${x[0]}" class="${i ? '' : 'on'}">${x[1]}</button>`).join('');
+  $('edFbSeg').querySelectorAll('[data-fb]').forEach(b => { b.onclick = () => showFb(b.dataset.fb); });
+}
 function showFb(k) {
   const x = ED.fb.find(f => f[0] === k);
+  ED.fbCur = k;
   $('edFbSeg').querySelectorAll('[data-fb]').forEach(b => b.classList.toggle('on', b.dataset.fb === k));
+  if (k === 'x') { $('edFbBody').innerHTML = proofHtml(PX.ed, edProofFields()); $('edFbBody').scrollTop = 0; return; }
   const t = x ? String(x[2]).replace(/===\s*수정 제안본 시작\s*===[\s\S]*?===\s*수정 제안본 끝\s*===/, '\n(수정 제안본은 위쪽 [제안본 불러오기] 버튼으로 편집 칸에 넣을 수 있습니다)') : '';
   $('edFbBody').innerHTML = t ? `<div class="wrap">${md(t)}</div>` : '<div class="placeholder">(피드백이 없습니다)</div>';
   $('edFbBody').scrollTop = 0;
@@ -741,6 +828,45 @@ $('btnFinalReview').onclick = () => guard(async () => {
   if (!S.job) return;
   await api.post('/api/final-review', { ...payload(), job: S.job });
   S.runJob = S.job; S.wasRunning = true; toast('최종 검토를 시작합니다. 구조·지문·문항 기준을 다시 적용하고 오타·비문까지 살핍니다.'); poll();
+});
+
+// ── 단계 다시 하기 ─────────────────────────────────────────
+// 지금 어느 단계에 있든, 고른 단계부터 다시 만들거나 다시 검토받는다(서버가 파일을 보관 폴더로 옮기거나 검토 전 판을 만든 뒤 이어서 하기).
+const RW = { key: '', opts: [] };
+async function rwOpen() {
+  if (!S.job) return;
+  const r = await api.get('/api/rewind?job=' + encodeURIComponent(S.job));
+  RW.key = ''; RW.opts = r.options || [];
+  const js = S.last;
+  $('rwNow').innerHTML = `지금: <b>${esc(r.now)}</b>${r.src ? ' · 기준이 되는 지문·문항: <b>' + esc(r.src) + '</b>' : ''}${js && js.running ? '<br><span class="warn">진행 중 — 고르면 지금 단계를 바로 멈추고 되돌립니다.</span>' : ''}`;
+  const box = $('rwList'); box.innerHTML = '';
+  RW.opts.forEach(o => {
+    const el = document.createElement('button'); el.type = 'button';
+    el.className = 'rw-opt'; el.disabled = !o.ok;
+    el.innerHTML = `<b>${esc(o.title)}</b><span>${esc(o.desc)}</span>${o.ok ? '' : `<span class="rw-why">${esc(o.why)}</span>`}`;
+    el.onclick = () => {
+      RW.key = o.key; box.querySelectorAll('.rw-opt').forEach(x => x.classList.toggle('on', x === el));
+      $('rwGo').disabled = false; $('rwPause').disabled = !o.pause; if (!o.pause) $('rwPause').checked = false;
+    };
+    box.appendChild(el);
+  });
+  $('rwGo').disabled = true; $('rwPause').checked = false; $('rwPause').disabled = false;
+  $('rwModal').hidden = false;
+}
+$('btnRewind').onclick = () => guard(rwOpen);
+$('rwClose').onclick = () => { $('rwModal').hidden = true; };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('rwModal').hidden && $('modal').hidden) $('rwModal').hidden = true; });
+$('rwGo').onclick = () => guard(async () => {
+  const o = RW.opts.find(x => x.key === RW.key); if (!o || !S.job) return;
+  const js = S.last;
+  if (js && js.running) {
+    const ok = await ask('진행 중인 작업 멈추기', `지금 진행 중인 단계를 바로 멈추고 ‘${o.title}’(으)로 되돌립니다.\n멈춘 단계의 결과는 저장되지 않습니다.`, [{ t: '취소' }, { t: '멈추고 되돌리기', v: true, cls: 'btn-navy' }]);
+    if (!ok) return;
+  }
+  const r = await api.post('/api/rewind', { ...payload(), job: S.job, target: o.key, pause: $('rwPause').checked });
+  $('rwModal').hidden = true;
+  S.reqSaved = $('req').value; reqBadge();
+  S.runJob = S.job; S.wasRunning = true; resetView(); toast(r.msg || '다시 시작합니다.', 7000); poll();
 });
 
 // ── 검토 모드: 다음 단계 고르기 ─────────────────────────────
@@ -909,10 +1035,11 @@ window.addEventListener('beforeunload', e => { if (gDirty()) { e.preventDefault(
 //   선택 열쇠: '<세트id>|P<묶음 번호>'(지문), '<세트id>|Q<문항 번호>'(문항). 담은 순서대로 GC.sel에 쌓인다.
 const GC = { data: null, byId: {}, area: '', q: '', cur: null, sel: [] };
 const EXAM_ORDER = { '06': 1, '09': 2, '11': 3, '예시': 4 };
+const GC_AREAS = ['인문', '사회', '과학', '독서·작문'];
 const CIRC = '①②③④⑤';
 const shortLabel = s => `${s.year} ${s.exam}`;
 const gcSorted = () => (GC.data ? GC.data.sets.slice().sort((a, b) =>
-  (b.year || '').localeCompare(a.year || '') || (EXAM_ORDER[b.mon] || 0) - (EXAM_ORDER[a.mon] || 0) || ['인문', '사회', '과학'].indexOf(a.area) - ['인문', '사회', '과학'].indexOf(b.area)) : []);
+  (b.year || '').localeCompare(a.year || '') || (EXAM_ORDER[b.mon] || 0) - (EXAM_ORDER[a.mon] || 0) || GC_AREAS.indexOf(a.area) - GC_AREAS.indexOf(b.area)) : []);
 const gcHas = k => GC.sel.includes(k);
 const gcSetKeys = s => [...s.groups.map((g, i) => `${s.id}|P${i}`), ...s.items.map(it => `${s.id}|Q${it.no}`)];
 function gcToggle(keys, on) {
@@ -940,7 +1067,7 @@ async function loadGichul(reload) {
     if (!GC.cur || !GC.byId[GC.cur]) GC.cur = (gcSorted()[0] || {}).id || null;
     const by = {}; d.sets.forEach(s => { by[s.area] = (by[s.area] || 0) + 1; });
     const years = d.sets.map(s => s.year).filter(Boolean).sort();
-    $('gcSub').textContent = `평가원 기출 ${d.count}세트 (${years[0] || ''}~${years[years.length - 1] || ''}학년도 · 인문 ${by['인문'] || 0} · 사회 ${by['사회'] || 0} · 과학 ${by['과학'] || 0})` + (d.warn ? ' · ⚠ ' + d.warn : '');
+    $('gcSub').textContent = `평가원 기출 ${d.count}세트 (${years[0] || ''}~${years[years.length - 1] || ''}학년도 · 인문 ${by['인문'] || 0} · 사회 ${by['사회'] || 0} · 과학 ${by['과학'] || 0}${by['독서·작문'] ? ' · 독서·작문 ' + by['독서·작문'] : ''})` + (d.warn ? ' · ⚠ ' + d.warn : '');
     $('gcSrc').value = d.src || '';
   } catch (e) {
     GC.data = GC.data || null;
@@ -1072,7 +1199,7 @@ async function applyGichul() {
     mode = await ask('샘플 칸에 넣기', '샘플 칸에 이미 글이 있습니다.\n고른 기출로 바꿀까요, 뒤에 붙일까요?', [{ t: '취소' }, { t: '뒤에 붙이기', v: 'append', cls: 'btn-line' }, { t: '바꾸기', v: 'replace', cls: 'btn-navy' }]);
     if (!mode) return;
   }
-  ta.value = mode === 'append' ? ta.value.replace(/\s+$/, '') + '\n\n' + text : text;
+  ta.value = mode === 'append' ? mergeSample(ta.value, text) : text;
   ta.scrollTop = 0;
   // 기본 틀이 (가)·(나) 지문이면 지문 유형을 주제 통합형으로 맞춘다
   const main = gcGroups().find(g => g.gi.length);
@@ -1106,13 +1233,328 @@ document.querySelectorAll('#gcAreas [data-area]').forEach(b => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('gcModal').hidden && $('modal').hidden) $('gcModal').hidden = true; });
 
+// ── 형식 검토 = 문장 검토 (오타·맞춤법·띄어쓰기·비문·어색한 표현·중의) ─────────
+//   제작 중에는 loop가 지문 검토·문항 검토와 함께 돌리고(탭 아래에 보임),
+//   사용자는 오른쪽 '형식 검토' 창이나 직접 수정 창의 [형식 검토]로 언제든 따로 부른다(진행 중인 작업은 멈추지 않음).
+//   모델은 고른 엔진·모델·노력과 상관없이 Claude Sonnet·낮음으로 고정(loop.ps1 Start-ProofAgent).
+const PX = { dock: null, ed: null };
+let pxTimer = 0;
+function proofRows(text) {
+  const sec = (/###\s*2\.[^\n]*\n([\s\S]*?)(?=\n###\s*\d+\.|$)/.exec(String(text || '').replace(/\r\n/g, '\n')) || [])[1] || '';
+  const strip = v => v.replace(/^`+|`+$/g, '');
+  return sec.split('\n').map(l => l.trim()).filter(l => l.startsWith('|'))
+    .map(l => l.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim()))
+    .filter(c => c.length >= 7 && c[0] !== '번호' && !/^:?-{2,}:?$/.test(c[0]))
+    .map(c => ({ kind: c[1], type: c[2], where: c[3], from: strip(c[4]), to: strip(c[5]), why: c.slice(6).join(' | '), applied: false }));
+}
+function proofSep(text, what) {
+  if (!text) return '';
+  const rows = proofRows(text), m = rows.filter(r => /필수/.test(r.kind)).length;
+  const cnt = /^\(/.test(text.trim()) ? '' : ` — 필수 ${m}건 · 권고 ${rows.length - m}건${m ? ' (필수가 남으면 승인되지 않음)' : ''}`;
+  return `<div class="sep">문장 검토 (${esc(what)}) — 오타·맞춤법·비문·어색한 표현·중의${cnt}</div>${md(text)}`;
+}
+const pxManual = r => String(r.to || '').trim() === '—';   // 수정안 '—' = 자동으로 고칠 수 없음(직접 판단)
+const edProofFields = () => ['edPassage', 'edItems'].filter(id => !$(id).closest('.ed-col').hidden);
+function proofFind(fields, from) {
+  if (!from) return null;
+  for (const id of fields) { const i = $(id).value.indexOf(from); if (i >= 0) return { id, i }; }
+  return null;
+}
+function proofApply(fields, row) {
+  const f = proofFind(fields, row.from); if (!f) return false;
+  const ta = $(f.id); ta.focus(); ta.setSelectionRange(f.i, f.i + row.from.length);
+  if (!document.execCommand('insertText', false, row.to)) { ta.setRangeText(row.to, f.i, f.i + row.from.length, 'end'); ta.dispatchEvent(new Event('input')); }
+  row.applied = true;
+  return true;
+}
+function proofHtml(x, fields) {
+  if (!x) return '<div class="placeholder">(아직 검토하지 않았습니다. [형식 검토](AI)나 [내장 검사](토큰 0)를 누르면 지금 칸의 글을 문장 단위로 검토합니다)</div>';
+  if (x.state === 'running') return `<div class="px-run"><span class="spin"></span>형식 검토 중… ${Math.round((Date.now() - x.started) / 1000)}초<br><small>보통 30초~2분 걸립니다. 그동안 글을 계속 고쳐도 됩니다(검토는 시작할 때의 글로 합니다).</small></div>`;
+  if (x.state === 'error') return `<div class="px-err"><b>검토하지 못했습니다</b><br>${esc(x.error || '')}</div>`;
+  const rows = x.rows || [], must = rows.filter(r => /필수/.test(r.kind)).length;
+  let h = `<div class="px-sum"><b>필수 ${must}건</b> · 권고 ${rows.length - must}건${x.sec ? ` · ${x.sec}초` : ''}${x.engine === 'local' ? ' · 내장 검사(토큰 0)' : ''}${x.loop ? '<br><small>제작 중 검토와 함께 돈 결과입니다. 위쪽 [형식 검토]를 누르면 지금 칸의 글로 다시 검토합니다.</small>' : ''}</div>`;
+  if (!rows.length) h += '<div class="placeholder">고칠 곳이 없습니다.</div>';
+  h += '<ol class="px-list">' + rows.map((r, i) => {
+    const manual = pxManual(r);
+    let btn = '';
+    if (fields && manual) {
+      // 자동 수정안이 없는 지적(호응·중의 등): 칸에서 찾아 선택만 한다
+      btn = proofFind(fields, r.from) ? `<button class="btn btn-xs btn-ghost" data-pf="${i}" title="칸에서 이 구절을 찾아 선택합니다(자동 수정안 없음 — 직접 고치기)">찾기</button>` : '';
+    } else if (fields) {
+      // Ctrl+Z 등으로 되돌렸으면(수정안이 칸에서 사라짐) 다시 [적용]을 보인다
+      if (r.applied && !(r.to ? proofFind(fields, r.to) : !proofFind(fields, r.from))) r.applied = false;
+      btn = r.applied ? '<button class="btn btn-xs btn-ghost" disabled>적용됨</button>'
+        : proofFind(fields, r.from) ? `<button class="btn btn-xs btn-line" data-px="${i}" title="칸에서 원문 구절을 찾아 수정안으로 바꿉니다(Ctrl+Z로 되돌리기)">적용</button>`
+          : '<button class="btn btn-xs btn-ghost" disabled title="원문 구절을 칸에서 찾지 못했습니다(이미 고쳤거나 글이 바뀜)">찾지 못함</button>';
+    }
+    const diff = manual ? `<mark class="px-m">${esc(r.from)}</mark><span class="px-arrow">→</span><i class="px-self">직접 판단</i>`
+      : `<del>${esc(r.from)}</del><span class="px-arrow">→</span><ins>${esc(r.to)}</ins>`;
+    return `<li class="px-item ${/필수/.test(r.kind) ? 'must' : 'should'}${r.applied ? ' done' : ''}"><div class="px-h"><span class="px-k">${esc(r.kind)}</span><span class="px-t">${esc(r.type)}</span><span class="px-w" title="${esc(r.where)}">${esc(r.where)}</span>${btn}</div>`
+      + `<div class="px-d">${diff}</div>${r.why ? `<div class="px-y">${esc(r.why)}</div>` : ''}</li>`;
+  }).join('') + '</ol>';
+  return h + `<details class="px-raw"><summary>검토 결과 전문</summary><div class="wrap">${md(x.text)}</div></details>`;
+}
+// 오른쪽 형식 검토 창
+const FX = { open: localStorage.getItem('dokseo.fxOpen') === '1', key: '', tried: {} };
+function fxSetOpen(v) {
+  FX.open = v; localStorage.setItem('dokseo.fxOpen', v ? '1' : '0');
+  $('fxDock').classList.toggle('open', v); FX.key = ''; fxRender();
+}
+function fxSourceInfo() {
+  // 지금 '지문·문항'에 보이는 글: 작업이면 최신 지문·문항(최종본), 새 지문 화면이면 넣어 둔 검토용 세트
+  const src = pxSource();
+  if (!src || (!src.passage.trim() && !src.items.trim())) return null;
+  const label = !S.newMode && S.job ? `작업 ‘${S.job.replace(/^\d{8}-\d{6}_/, '')}’의 지문·문항` : '넣어 둔 검토용 지문·문항';
+  return { ...src, label, job: !S.newMode && S.job ? S.job : '' };
+}
+function fxRestore() {
+  // 작업을 바꾸면 그 작업에서 마지막으로 한 형식 검토 결과를 다시 불러온다
+  const job = !S.newMode && S.job ? S.job : '';
+  if (!job || FX.tried[job] || (PX.dock && PX.dock.job === job)) return;
+  FX.tried[job] = true;
+  const id = localStorage.getItem('dokseo.fxLast.' + job); if (!id) return;
+  api.get(`/api/proofread?job=${encodeURIComponent(job)}&id=${encodeURIComponent(id)}`).then(r => {
+    if (PX.dock && PX.dock.state === 'running') return;
+    const label = r.label || `작업 ‘${job.replace(/^\d{8}-\d{6}_/, '')}’의 지문·문항`;
+    if (r.state === 'done') { PX.dock = { id, job, state: 'done', text: r.text, sec: r.sec, rows: proofRows(r.text), label, at: r.at, engine: r.engine }; FX.key = ''; fxRender(); }
+    else if (r.state === 'running') { PX.dock = { id, job, state: 'running', started: Date.now(), label }; FX.key = ''; fxRender(); proofTick(); }
+  }).catch(() => { });
+}
+function fxRender() {
+  const x = PX.dock, job = !S.newMode && S.job ? S.job : '';
+  const dot = $('fxDot'); dot.hidden = !x || x.state === 'error' || (x.state === 'done' && !(x.rows || []).length);
+  dot.classList.toggle('run', !!(x && x.state === 'running'));
+  dot.title = x && x.state === 'running' ? '형식 검토 중' : '형식 검토 결과가 있습니다';
+  if (!FX.open) return;
+  const stale = x && x.job !== job;
+  const key = [x ? x.id + x.state + (x.rows || []).length : '-', job, stale, x && x.state === 'running' ? Math.round((Date.now() - x.started) / 1000) : ''].join('|');
+  if (key === FX.key) return;
+  FX.key = key;
+  const b = $('fxBody'), keep = b.scrollTop, can = !!fxSourceInfo();
+  const go = (t, cls) => `<button class="btn ${cls}" id="fxGo"${can ? '' : ' disabled'} title="지금 ‘지문·문항’의 글(발문·선지·<보기> 포함)을 문장 단위로 검토합니다. 진행 중인 작업은 멈추지 않습니다.">${t}</button>`;
+  const loc = (t, cls) => `<button class="btn ${cls}" id="fxLocal"${can ? '' : ' disabled'} title="이 PC 안에서 바로 검사합니다(토큰·인터넷을 쓰지 않음, 1~3초) — 자주 틀리는 표기·띄어쓰기·문장 부호·호응/중의 신호">${t}</button>`;
+  const nara = `<button class="btn btn-sm btn-ghost" id="fxNara"${can ? '' : ' disabled'} title="바른한글(나라 맞춤법 검사기) 사이트를 열고 글을 1,000자씩 나눠 복사해 줍니다 — 사이트에 붙여 넣고 [검사하기]">바른한글 ↗</button>`;
+  const mine = '<button class="btn btn-xs btn-ghost" id="fxRules" title="내장 검사의 내 규칙(바로잡을 말·그냥 둘 말)을 고칩니다">내 규칙</button>';
+  if (!x || (stale && x.state !== 'running')) {
+    b.innerHTML = `<div class="fx-center">${go('형식 검토 (AI)', 'btn-navy fx-go')}${loc('내장 검사 (토큰 0)', 'btn-line fx-go')}<p>${can ? '지금 ‘지문·문항’에 있는 글을 오타·맞춤법·띄어쓰기·문장 부호·비문·어색한 표현·중의적 표현 기준으로 검토해 문제가 있는 곳을 여기에 띄웁니다.' : '검토할 지문·문항이 없습니다. 작업을 고르거나, [✎ 검토할 지문·문항 넣기]로 글을 넣으세요.'}</p><p>형식 검토(AI): Claude Sonnet(노력 낮음) 고정 · 보통 30초~2분 · 문맥까지 읽음<br>내장 검사: 이 PC 안에서 1~3초 · 토큰·인터넷을 쓰지 않음 · 맞춤법·띄어쓰기·문장 부호와 호응·중의 신호</p><div class="fx-more">${nara}${mine}</div></div>`;
+  } else {
+    const fix = x.state === 'done' && (x.rows || []).length && S.last && S.last.editStage && !S.editing
+      ? '<button class="btn btn-sm btn-line" id="fxEdit" title="직접 수정 창을 열고 이 결과를 피드백 칸에 넣습니다. 항목마다 [적용]으로 바로 고칠 수 있습니다">✎ 직접 수정 창에서 고치기</button>' : '';
+    const run = x.state === 'running';
+    b.innerHTML = `<div class="fx-top">${go(run ? '검토 중…' : '형식 검토 (AI)', 'btn-sm btn-navy')}${loc('내장 검사', 'btn-sm btn-line')}${nara}${fix}<div class="grow"></div>${mine}</div>`
+      + `<div class="fx-src${stale ? ' stale' : ''}">${esc(x.label || '')}${x.at ? ' · ' + esc(String(x.at).replace('T', ' ').slice(5, 16)) : ''}${stale ? ' — 다른 작업의 결과입니다' : ''}</div>`
+      + proofHtml(x, null);
+    if (run) { $('fxGo').disabled = true; $('fxLocal').disabled = true; }
+  }
+  b.scrollTop = keep;
+  if ($('fxGo')) $('fxGo').onclick = () => guard(fxStart);
+  if ($('fxLocal')) $('fxLocal').onclick = () => guard(fxLocalStart);
+  if ($('fxNara')) $('fxNara').onclick = () => { const s = fxSourceInfo(); if (s) naraOpen(s.passage, s.items); };
+  if ($('fxRules')) $('fxRules').onclick = () => guard(() => openGuide('pl'));
+  if ($('fxEdit')) $('fxEdit').onclick = () => guard(fxToEditor);
+}
+async function fxStart() {
+  const src = fxSourceInfo();
+  if (!src) { toast('검토할 지문·문항이 없습니다.'); return; }
+  const r = await api.post('/api/proofread', { job: src.job, passage: src.passage, items: src.items, label: src.label });
+  PX.dock = { id: r.id, job: src.job, state: 'running', started: Date.now(), label: src.label };
+  if (src.job) localStorage.setItem('dokseo.fxLast.' + src.job, r.id);
+  FX.key = ''; fxRender(); proofTick();
+}
+// 내장 검사(토큰 0): 서버가 맞춤법점검.py를 바로 돌려 결과를 돌려준다(기다림 없음)
+async function fxLocalStart() {
+  const src = fxSourceInfo();
+  if (!src) { toast('검사할 지문·문항이 없습니다.'); return; }
+  const r = await api.post('/api/proofread-local', { job: src.job, passage: src.passage, items: src.items, label: src.label });
+  PX.dock = { id: r.id, job: src.job, state: r.state || 'done', text: r.text, sec: r.sec, rows: proofRows(r.text), label: r.label || src.label, at: r.at, engine: 'local', error: r.error };
+  if (src.job) localStorage.setItem('dokseo.fxLast.' + src.job, r.id);
+  FX.key = ''; fxRender();
+}
+async function fxToEditor() {
+  const x = PX.dock; if (!x || x.state !== 'done') return;
+  await editBegin();
+  if ($('edModal').hidden) return;
+  PX.ed = { state: 'done', text: x.text, rows: proofRows(x.text), sec: x.sec, engine: x.engine };
+  if (!ED.fb.find(f => f[0] === 'x')) { ED.fb.push(['x', '형식 검토', '']); renderFbSeg(); }
+  showFb('x'); edFbOpen(true); proofRender('ed');
+}
+function proofRender(k) {
+  if (k === 'dock') { FX.key = ''; fxRender(); }
+  else if (!$('edModal').hidden && ED.fbCur === 'x') {
+    const b = $('edFbBody'), keep = b.scrollTop;
+    b.innerHTML = proofHtml(PX.ed, edProofFields()); b.scrollTop = keep;
+  }
+  $('edPxBtn').disabled = !!(PX.ed && PX.ed.state === 'running');
+}
+async function proofStart(k) {
+  const fields = edProofFields();
+  const val = id => fields.includes(id) ? $(id).value : '';
+  const passage = val('edPassage'), items = val('edItems');
+  if (!passage.trim() && !items.trim()) { toast('검토할 글이 없습니다.'); return; }
+  const r = await api.post('/api/proofread', { job: S.newMode ? '' : (S.job || ''), passage, items, label: '직접 수정 창의 지문·문항' });
+  PX.ed = { id: r.id, job: r.job || '', state: 'running', started: Date.now() };
+  if (!ED.fb.find(f => f[0] === 'x')) { ED.fb.push(['x', '형식 검토', '']); renderFbSeg(); }
+  showFb('x'); edFbOpen(true);
+  proofRender('ed'); proofTick();
+}
+async function proofLocalStart() {
+  const fields = edProofFields();
+  const val = id => fields.includes(id) ? $(id).value : '';
+  const passage = val('edPassage'), items = val('edItems');
+  if (!passage.trim() && !items.trim()) { toast('검사할 글이 없습니다.'); return; }
+  const r = await api.post('/api/proofread-local', { job: S.newMode ? '' : (S.job || ''), passage, items, label: '직접 수정 창의 지문·문항' });
+  PX.ed = { id: r.id, job: r.job || '', state: r.state || 'done', text: r.text, sec: r.sec, rows: proofRows(r.text), engine: 'local', error: r.error };
+  if (!ED.fb.find(f => f[0] === 'x')) { ED.fb.push(['x', '형식 검토', '']); renderFbSeg(); }
+  showFb('x'); edFbOpen(true); proofRender('ed');
+}
+function proofTick() {
+  clearTimeout(pxTimer);
+  if (!['dock', 'ed'].some(k => PX[k] && PX[k].state === 'running')) return;
+  pxTimer = setTimeout(async () => {
+    for (const k of ['dock', 'ed']) {
+      const x = PX[k];
+      if (!x || x.state !== 'running') continue;
+      try {
+        const r = await api.get(`/api/proofread?job=${encodeURIComponent(x.job)}&id=${encodeURIComponent(x.id)}`);
+        if (PX[k] !== x) continue;
+        if (r.state === 'done') {
+          Object.assign(x, { state: 'done', text: r.text, sec: r.sec, rows: proofRows(r.text), at: r.at || x.at });
+          const m = x.rows.filter(w => /필수/.test(w.kind)).length;
+          chime();
+          const away = k === 'dock' ? !FX.open : $('edModal').hidden;
+          if (away) toast(`형식 검토가 끝났습니다 — 필수 ${m}건 · 권고 ${x.rows.length - m}건${k === 'dock' ? '. 오른쪽 [형식 검토] 창을 펼쳐 보세요.' : ''}`, 6000);
+        } else if (r.state === 'error') Object.assign(x, { state: 'error', error: r.error });
+      } catch (e) { /* 다음 번에 다시 묻는다 */ }
+      proofRender(k);
+    }
+    proofTick();
+  }, 2000);
+}
+function proofClick(e) {
+  const f = e.target.closest('[data-pf]');
+  if (f) {
+    const row = PX.ed && PX.ed.rows && PX.ed.rows[+f.dataset.pf], hit = row && proofFind(edProofFields(), row.from);
+    if (!hit) { toast('원문 구절을 칸에서 찾지 못했습니다.'); return; }
+    const ta = $(hit.id); ta.focus(); ta.setSelectionRange(hit.i, hit.i + row.from.length); return;
+  }
+  const b = e.target.closest('[data-px]'); if (!b) return;
+  const row = PX.ed && PX.ed.rows && PX.ed.rows[+b.dataset.px]; if (!row) return;
+  if (!proofApply(edProofFields(), row)) toast('원문 구절을 칸에서 찾지 못했습니다.');
+  proofRender('ed');
+}
+$('edFbBody').addEventListener('click', e => { if (ED.fbCur === 'x') proofClick(e); });
+$('edPxBtn').onclick = () => guard(() => proofStart('ed'));
+$('edPxLocal').onclick = () => guard(proofLocalStart);
+$('edNara').onclick = () => { const f = edProofFields(); naraOpen(f.includes('edPassage') ? $('edPassage').value : '', f.includes('edItems') ? $('edItems').value : ''); };
+
+// ── 바른한글(나라 맞춤법 검사기) ─────────────────────────────
+//   사이트가 프로그램 접속을 막아 두었으므로(봇 확인) 자동 검사는 하지 않는다.
+//   글을 1,000자 이하 조각으로 나눠 복사해 주고, 기본 브라우저로 사이트를 연다 → 사용자가 붙여 넣고 [검사하기].
+const NARA = { chunks: [], done: {}, opened: false, src: { passage: '', items: '' }, clean: localStorage.getItem('dokseo.naraClean') !== '0' };
+const NARA_LIMIT = 1000;
+function naraPrep(s) { return NARA.clean ? s.replace(/[㉠-㉻ⓐ-ⓩⒶ-Ⓩ]/g, '').replace(/<(?!\s*보\s*기\s*>)([^<>\n]{1,40})>/g, '$1') : s; }
+function naraChunks(passage, items) {
+  const blocks = [];
+  String(passage || '').replace(/\r\n/g, '\n').split(/\n\s*\n/).map(b => b.trim()).filter(Boolean)
+    .forEach((b, i) => blocks.push({ t: naraPrep(b), w: `지문 ${i + 1}문단` }));
+  String(items || '').replace(/\r\n/g, '\n').split(/\n(?=\s*\d{1,2}\s*\.\s)/).map(b => b.trim()).filter(Boolean)
+    .forEach(b => { const m = /^\s*(\d{1,2})\s*\./.exec(b); blocks.push({ t: naraPrep(b), w: m ? `문항 ${m[1]}번` : '문항' }); });
+  const parts = [];
+  for (const b of blocks) {
+    if (b.t.length <= NARA_LIMIT) { parts.push(b); continue; }
+    let cur = '';   // 긴 덩어리는 문장 끝에서 자른다
+    for (const s of b.t.split(/(?<=[.?!])\s+/)) {
+      if (cur && (cur + ' ' + s).length > NARA_LIMIT) { parts.push({ t: cur, w: b.w + '(나눔)' }); cur = ''; }
+      cur = cur ? cur + ' ' + s : s;
+      while (cur.length > NARA_LIMIT) { parts.push({ t: cur.slice(0, NARA_LIMIT), w: b.w + '(나눔)' }); cur = cur.slice(NARA_LIMIT); }
+    }
+    if (cur) parts.push({ t: cur, w: b.w + '(나눔)' });
+  }
+  const out = [];
+  for (const p of parts) {
+    const last = out[out.length - 1];
+    if (last && last.t.length + 2 + p.t.length <= NARA_LIMIT) { last.t += '\n\n' + p.t; last.w2 = p.w; }
+    else out.push({ t: p.t, w: p.w, w2: '' });
+  }
+  return out;
+}
+function naraOpen(passage, items) {
+  NARA.src = { passage: passage || '', items: items || '' };
+  NARA.chunks = naraChunks(NARA.src.passage, NARA.src.items); NARA.done = {};
+  if (!NARA.chunks.length) { toast('검사할 글이 없습니다.'); return; }
+  naraRender(); $('naraModal').hidden = false;
+}
+function naraRender() {
+  const n = NARA.chunks.length;
+  $('naraSub').textContent = `글을 ${n}조각(조각마다 ${NARA_LIMIT.toLocaleString()}자 이하)으로 나눴습니다. [복사]한 뒤 사이트 입력 칸에 붙여 넣고(Ctrl+V) [검사하기]를 누르세요. 결과는 사이트에서 봅니다.`;
+  $('naraBody').innerHTML = NARA.chunks.map((c, i) => `<div class="nara-row${NARA.done[i] ? ' done' : ''}"><div class="nara-h"><b>조각 ${i + 1}</b><span>${esc(c.w)}${c.w2 ? ' ~ ' + esc(c.w2) : ''} · ${c.t.length.toLocaleString()}자</span><div class="grow"></div>`
+    + `<button class="btn btn-sm ${NARA.done[i] ? 'btn-line' : 'btn-navy'}" data-nara="${i}">${NARA.done[i] ? '다시 복사' : (NARA.opened ? '복사' : '복사하고 사이트 열기')}</button></div>`
+    + `<div class="nara-p">${esc(c.t.slice(0, 160))}${c.t.length > 160 ? '…' : ''}</div></div>`).join('');
+  $('naraClean').checked = NARA.clean;
+}
+async function naraCopy(i) {
+  const c = NARA.chunks[i]; if (!c) return;
+  let ok = false;
+  try { await navigator.clipboard.writeText(c.t); ok = true; } catch (e) {
+    const ta = document.createElement('textarea'); ta.value = c.t; document.body.appendChild(ta); ta.select();
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    ta.remove();
+  }
+  if (!ok) { toast('복사하지 못했습니다. 조각 글을 직접 선택해 복사해 주세요.'); return; }
+  NARA.done[i] = true;
+  if (!NARA.opened) { NARA.opened = true; try { await api.post('/api/open-nara', {}); } catch (e) { window.open('https://nara-speller.co.kr/speller/', '_blank'); } }
+  naraRender();
+  toast(`조각 ${i + 1}(전체 ${NARA.chunks.length}개)을 복사했습니다 — 바른한글 입력 칸에 붙여 넣고(Ctrl+V) [검사하기]를 누르세요.`, 6000);
+}
+$('naraBody').addEventListener('click', e => { const b = e.target.closest('[data-nara]'); if (b) naraCopy(+b.dataset.nara); });
+$('naraClose').onclick = () => { $('naraModal').hidden = true; };
+$('naraOpenSite').onclick = () => guard(async () => { NARA.opened = true; await api.post('/api/open-nara', {}); naraRender(); });
+$('naraClean').onchange = e => { NARA.clean = e.target.checked; localStorage.setItem('dokseo.naraClean', NARA.clean ? '1' : '0'); NARA.chunks = naraChunks(NARA.src.passage, NARA.src.items); NARA.done = {}; naraRender(); };
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('naraModal').hidden) $('naraModal').hidden = true; });
+['edPassage', 'edItems'].forEach(id => $(id).addEventListener('input', () => { if (PX.ed && PX.ed.state === 'done') proofRender('ed'); }));
+function splitView(t) {
+  t = String(t || '').replace(/\r\n/g, '\n');
+  const p = /\[지문\][^\n]*\n([\s\S]*?)(?=\n\[문항\]|\n\[정답\]|$)/.exec(t), i = /\[문항\][^\n]*\n([\s\S]*?)(?=\n\[정답\]|$)/.exec(t);
+  return { passage: p ? p[1].trim() : '', items: i ? i[1].trim() : '' };
+}
+function pxSource() {
+  if (!S.newMode && S.last && S.last.view && S.last.view.trim()) return splitView(S.last.view);
+  if (S.importSet) return { passage: S.importSet.passage || '', items: S.importSet.items || '' };
+  return null;
+}
+$('fxTab').onclick = () => fxSetOpen(true);
+// 입력·실행 창(왼쪽) 열고 닫기 — 닫은 상태는 다음에 열어도 유지
+function leftSetOpen(v) {
+  localStorage.setItem('dokseo.leftOpen', v ? '1' : '0');
+  document.querySelector('main.body').classList.toggle('left-closed', !v);
+}
+$('leftClose').onclick = () => leftSetOpen(false);
+$('leftOpen').onclick = () => leftSetOpen(true);
+$('leftCont').onclick = () => $('btnCont').click();
+$('leftStop').onclick = () => $('btnStop').click();
+leftSetOpen(localStorage.getItem('dokseo.leftOpen') !== '0');
+$('fxClose').onclick = () => fxSetOpen(false);
+$('fxDock').classList.toggle('open', FX.open);
+setInterval(() => { if (FX.open && PX.dock && PX.dock.state === 'running') fxRender(); }, 1000);
+
 // ── 한글 파일 추출 ─────────────────────────────────────────
 const EX = { job: null, last: '' };
-const DEFAULT_COVER = '2028학년도 OMEGA 모의고사 문제지 1회';
-const DEFAULT_COVER_H = '국어　영역　1회　해설';
+EX.errors = { q: '', hs: '' };
 EX.kind = localStorage.getItem('dokseo.exKind') === 'hs' ? 'hs' : 'q';
-const exCoverKey = () => EX.kind === 'hs' ? 'dokseo.exCoverH' : 'dokseo.exCover';
-const exCoverDef = () => EX.kind === 'hs' ? DEFAULT_COVER_H : DEFAULT_COVER;
+// 문제지와 해설지의 등록 목록과 선택은 독립적이다.
+const TPL_KEY = { q: 'dokseo.exTpl', hs: 'dokseo.exTplH' };
+EX.sel = { q: localStorage.getItem(TPL_KEY.q) || '', hs: localStorage.getItem(TPL_KEY.hs) || '' };
+EX.lists = { q: [], hs: [] };
+Object.defineProperty(EX, 'tpl', { get() { return EX.sel[EX.kind]; }, set(v) { EX.sel[EX.kind] = v; } });
+Object.defineProperty(EX, 'tpls', { get() { return EX.lists[EX.kind]; }, set(v) { EX.lists[EX.kind] = v; } });
+const exTplInfo = () => EX.tpls.find(t => t.name === EX.tpl) || null;
+const exCoverKey = () => (EX.kind === 'hs' ? 'dokseo.exCoverH' : 'dokseo.exCover') + '.' + EX.tpl;
+const exCoverDef = () => exTplInfo()?.cover || '';
+const exGapKey = () => 'dokseo.exGap.' + EX.tpl;
+function hasTemplate() {
+  const t = exTplInfo();
+  return !!t && !t.error && !$('exTplAdd').disabled;
+}
 const exReady = js => !!(js && (EX.kind === 'hs' ? js.hasHs : js.canExport));
 
 function exSrcHtml(js) {
@@ -1128,10 +1570,12 @@ function exSrcHtml(js) {
 }
 function setExKind(k, js) {
   EX.kind = k;
+  if (!$('exTplAdd').disabled) $('exTplStatus').hidden = true;
   document.querySelectorAll('#exKind [data-kind]').forEach(b => b.classList.toggle('on', b.dataset.kind === k));
-  $('exTpl').textContent = k === 'hs' ? 'OMEGA 국어 해설지 양식 (해설지_샘플_국어_261209 · 프로그램 내장 · TR)' : 'OMEGA 독서 문제지 양식 (프로그램 내장 · TR)';
   $('exCover').value = localStorage.getItem(exCoverKey()) || exCoverDef();
   $('exGapF').hidden = k === 'hs';
+  fillTplSel(); renderTpl(true);
+  if (!EX.lists[k].length && !$('exModal').hidden) loadTpls().catch(() => { });
   $('exHintQ').hidden = k === 'hs'; $('exHintH').hidden = k !== 'hs';
   if (js) { $('exSrc').innerHTML = exSrcHtml(js); renderExport(js); }
 }
@@ -1140,7 +1584,7 @@ document.querySelectorAll('#exKind [data-kind]').forEach(b => { b.onclick = () =
 function renderExport(js) {
   const st = $('exStatus'), e = js && js.exp;
   const running = !!(e && e.state === 'running');
-  $('exGo').disabled = running || !exReady(js);
+  $('exGo').disabled = running || !exReady(js) || !hasTemplate();
   $('exGo').textContent = e && e.state === 'done' ? '다시 추출' : '추출';
   ['exHwp', 'exPdf', 'exFolder'].forEach(id => { $(id).hidden = !(e && e.state === 'done'); });
   if (!e) { st.hidden = true; return; }
@@ -1165,20 +1609,112 @@ function watchExport(js) {
   if (!$('exModal').hidden) renderExport(js);
 }
 
+// ── 사용자가 등록한 한글 양식 ──
+async function loadTpls(select) {
+  const k = EX.kind;
+  let list;
+  EX.errors[k] = '';
+  try { list = (await api.get('/api/templates?kind=' + k)).templates || []; }
+  catch (e) { list = []; EX.errors[k] = e.message; }
+  EX.lists[k] = list;
+  if (select) EX.sel[k] = select;
+  if (!list.some(t => t.name === EX.sel[k])) EX.sel[k] = (list.find(t => !t.error) || list[0])?.name || '';
+  if (EX.kind !== k) return;            // 그사이 종류를 바꿨으면 화면은 그대로
+  fillTplSel();
+  renderTpl(true);
+}
+function fillTplSel() {
+  const list = EX.tpls;
+  $('exTplSel').disabled = !list.length;
+  if (!list.length) {
+    $('exTplSel').innerHTML = '<option value="">등록한 양식 없음</option>';
+    return;
+  }
+  $('exTplSel').innerHTML = list.map(t => `<option value="${esc(t.name)}">${esc(t.name)}${t.source ? ' — ' + esc(t.source) : ''}${t.error ? ' (읽기 실패)' : ''}</option>`).join('');
+  $('exTplSel').value = EX.tpl;
+}
+function renderTpl(reset) {
+  const t = exTplInfo();
+  $('exTplDel').hidden = !t;
+  $('exGo').disabled = !hasTemplate() || !exReady(S.last) || S.last?.exp?.state === 'running';
+  $('exCover').disabled = !hasTemplate();
+  $('exTplRep').innerHTML = !t ? '<li>위의 ‘＋ 한글 파일로 양식 추가’에서 .hwp 또는 .hwpx 파일을 선택하세요.</li>' : t.error ? `<li class="err">${esc(t.error)}</li>` : (t.report || []).map(x => `<li>${esc(x)}</li>`).join('');
+  $('exTplSum').textContent = !t ? EX.errors[EX.kind] || '한글 파일을 추가하면 추출할 수 있습니다.' : `양식에서 찾은 것 (${t.source || t.name})`;
+  if (reset) {
+    $('exCover').value = localStorage.getItem(exCoverKey()) || exCoverDef();
+    if (EX.kind !== 'hs') $('exGap').value = localStorage.getItem(exGapKey()) || String(t && t.gap != null ? t.gap : 2);
+  }
+}
+$('exTplSel').onchange = () => { $('exTplStatus').hidden = true; EX.tpl = $('exTplSel').value; localStorage.setItem(TPL_KEY[EX.kind], EX.tpl); renderTpl(true); };
+$('exTplAdd').onclick = () => { $('exTplFile').value = ''; $('exTplFile').click(); };
+$('exTplFile').onchange = () => guard(async () => {
+  const f = $('exTplFile').files[0]; if (!f) return;
+  const name = f.name.replace(/\.hwpx?$/i, '').replace(/[\\/:*?"<>|\s]+/g, ' ')
+    .replace(/^[ ._]+/, '').slice(0, 40).replace(/[ .]+$/, '') || '내 양식';
+  if (EX.tpls.some(t => t.name.toLowerCase() === name.toLowerCase())) {
+    const ok = await ask('양식 추가', `'${name}' 양식이 이미 있습니다. 이 파일로 바꿀까요?`, [{ t: '취소' }, { t: '바꾸기', v: true, cls: 'btn-navy' }]);
+    if (!ok) return;
+  }
+  const st = $('exTplStatus');
+  st.hidden = false; st.className = 'ex-status run'; st.innerHTML = '<span class="spin"></span>양식 파일을 보내는 중…';
+  const kind = EX.kind;
+  function setUploading(busy) {
+    $('exTplAdd').disabled = $('exTplDel').disabled = busy;
+    document.querySelectorAll('#exKind [data-kind]').forEach(b => { b.disabled = busy; });
+    $('exGo').disabled = !hasTemplate() || !exReady(S.last) || S.last?.exp?.state === 'running';
+  }
+  setUploading(true);
+  try {
+    const r = await fetch(`/api/template-add?name=${encodeURIComponent(name)}&file=${encodeURIComponent(f.name)}&kind=${kind}`, { method: 'POST', headers: { 'X-Dokseo': '1', 'Content-Type': 'application/octet-stream' }, body: f });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { st.className = 'ex-status err'; st.innerHTML = `<b>양식을 넣지 못했습니다</b>${esc(j.error || ('오류 ' + r.status))}`; return; }
+    for (let i = 0; i < 200; i++) {
+      await new Promise(res => setTimeout(res, 1500));
+      const s = await api.get('/api/template-add?id=' + encodeURIComponent(j.id)).catch(() => ({ state: 'running' }));
+      if (s.state === 'running') { st.innerHTML = `<span class="spin"></span>${esc(s.step || '양식을 읽는 중')}…`; continue; }
+      if (s.state === 'done') {
+        localStorage.setItem(TPL_KEY[kind], s.name);
+        EX.sel[kind] = s.name;
+        if (EX.kind === kind) await loadTpls(s.name);
+        $('exTplInfo').open = true;
+        st.className = 'ex-status ok'; st.innerHTML = `<b>✓ 양식 '${esc(s.name)}'을 넣었습니다</b>‘양식에서 찾은 것’을 확인하고 [추출]을 누르세요.`;
+      } else { st.className = 'ex-status err'; st.innerHTML = `<b>양식을 넣지 못했습니다</b>${esc(s.error || '알 수 없는 오류')}`; }
+      return;
+    }
+    throw new Error('양식 등록 시간이 초과되었습니다. 한글 창을 확인해 주세요.');
+  } catch (e) {
+    st.className = 'ex-status err';
+    st.textContent = e.message;
+  } finally {
+    setUploading(false);
+  }
+});
+$('exTplDel').onclick = () => guard(async () => {
+  const t = exTplInfo(); if (!t) return;
+  const ok = await ask('양식 지우기', `양식 '${t.name}'을 이 프로그램에서 지울까요?\n(넣었던 원래 한글 파일과 이미 만든 ${EX.kind === 'hs' ? '해설지' : '문제지'}는 그대로입니다)`, [{ t: '취소' }, { t: '지우기', v: true, cls: 'btn-danger' }]);
+  if (!ok) return;
+  await api.post('/api/template-del', { name: t.name, kind: EX.kind });
+  $('exTplStatus').hidden = true;
+  localStorage.removeItem(TPL_KEY[EX.kind]);
+  await loadTpls();
+  toast(`양식 '${t.name}'을 지웠습니다.`);
+});
+
 $('btnExport').onclick = () => {
   const js = S.last; if (!js) return;
   $('exStart').value = localStorage.getItem('dokseo.exStart') || '1';
-  $('exGap').value = localStorage.getItem('dokseo.exGap') || '2';
+  $('exGap').value = localStorage.getItem(exGapKey()) || '2';
   setExKind(EX.kind, js);
   $('exModal').hidden = false;
+  loadTpls().catch(() => { });
 };
 $('exClose').onclick = () => { $('exModal').hidden = true; };
 $('exGo').onclick = () => guard(async () => {
   const cover = $('exCover').value.trim() || exCoverDef();
   localStorage.setItem(exCoverKey(), cover);
   localStorage.setItem('dokseo.exStart', $('exStart').value || '1');
-  localStorage.setItem('dokseo.exGap', $('exGap').value || '2');
-  await api.post('/api/export', { job: S.job, kind: EX.kind, cover, start: +$('exStart').value || 1, gap: +$('exGap').value });
+  if (EX.kind === 'q' && $('exGap').value !== '') localStorage.setItem(exGapKey(), $('exGap').value);
+  await api.post('/api/export', { job: S.job, kind: EX.kind, cover, start: +$('exStart').value || 1, gap: $('exGap').value === '' ? -1 : +$('exGap').value, template: EX.tpl });
   EX.job = S.job; EX.last = 'running';
   $('exStatus').hidden = false; $('exStatus').className = 'ex-status run'; $('exStatus').innerHTML = '<span class="spin"></span>시작하는 중…';
   $('exGo').disabled = true;

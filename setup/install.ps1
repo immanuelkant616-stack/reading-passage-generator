@@ -5,6 +5,7 @@ param(
     [switch]$Interactive,
     [switch]$InstallDependencies,
     [switch]$WithPdfLayout,
+    [switch]$WithSpellKiwi,
     [switch]$NoShortcuts,
     [switch]$FilesOnly,
     [switch]$CheckOnly
@@ -108,7 +109,7 @@ function New-AppShortcut([string]$path, [string]$script, [string]$working) {
 
 try {
     if ($env:OS -ne 'Windows_NT' -or $PSVersionTable.PSEdition -ne 'Desktop') { throw 'Windows PowerShell 5.1에서 실행하세요.' }
-    if ($FilesOnly -and ($InstallDependencies -or $WithPdfLayout)) { throw 'FilesOnly는 의존성 설치 옵션과 함께 사용할 수 없습니다.' }
+    if ($FilesOnly -and ($InstallDependencies -or $WithPdfLayout -or $WithSpellKiwi)) { throw 'FilesOnly는 의존성 설치 옵션과 함께 사용할 수 없습니다.' }
     $target = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     if ($CheckOnly -and -not $PSBoundParameters.ContainsKey('InstallDir')) { $target = $sourceRoot }
     if ($target -eq [IO.Path]::GetPathRoot($target).TrimEnd('\')) { throw '드라이브 루트에는 설치할 수 없습니다.' }
@@ -178,6 +179,9 @@ try {
             New-AppShortcut (Join-Path $desktop '독서 지문 제작기.lnk') (Join-Path $target '열기.ps1') $target
             New-AppShortcut (Join-Path $menu '독서 지문 제작기.lnk') (Join-Path $target '열기.ps1') $target
             New-AppShortcut (Join-Path $menu 'Claude 로그인.lnk') (Join-Path $target 'setup\claude-login.ps1') $target
+            if (Test-Path -LiteralPath (Join-Path $target 'setup\gemini-login.ps1')) {
+                New-AppShortcut (Join-Path $menu 'Gemini 로그인.lnk') (Join-Path $target 'setup\gemini-login.ps1') $target
+            }
         }
         Write-Host "프로그램 파일 설치 완료: $target" -ForegroundColor Green
     }
@@ -191,8 +195,10 @@ try {
         }
         $answer = Read-Host '[A] 대괄호 배치용 PyMuPDF도 설치할까요? (Y/N)'
         if ($answer -match '^[Yy]$') { $WithPdfLayout = $true }
+        $answer = Read-Host '내장 맞춤법 검사(토큰 0)의 띄어쓰기 판단용 Kiwi 형태소 분석기(약 200MB)도 설치할까요? (Y/N)'
+        if ($answer -match '^[Yy]$') { $WithSpellKiwi = $true }
     }
-    if ($CheckOnly -and ($InstallDependencies -or $WithPdfLayout)) { throw '환경 점검 모드에서는 설치 옵션을 사용할 수 없습니다.' }
+    if ($CheckOnly -and ($InstallDependencies -or $WithPdfLayout -or $WithSpellKiwi)) { throw '환경 점검 모드에서는 설치 옵션을 사용할 수 없습니다.' }
     if ($InstallDependencies) {
         if (-not $python) { Install-WinGetPackage 'Python.Python.3.13'; $python = Find-Python }
         if (-not $claude) { Install-WinGetPackage 'Anthropic.ClaudeCode'; $claude = Find-Claude }
@@ -203,14 +209,23 @@ try {
         & $python.Exe -I -m pip install --target $lib PyMuPDF
         if ($LASTEXITCODE -ne 0) { throw 'PyMuPDF 설치를 완료하지 못했습니다.' }
     }
+    if ($WithSpellKiwi) {
+        if (-not $python) { throw '먼저 Python 3.11 이상을 설치하세요.' }
+        $lib = Get-SafeChild $target '맞춤법\lib'
+        & $python.Exe -I -m pip install --target $lib kiwipiepy
+        if ($LASTEXITCODE -ne 0) { throw 'Kiwi 형태소 분석기 설치를 완료하지 못했습니다.' }
+    }
     $hwp = $null -ne [Type]::GetTypeFromProgID('HWPFrame.HwpObject')
-    $pdf = $false
+    $pdf = $false; $kiwi = $false
     if ($python) {
         $lib = Get-SafeChild $target 'TR엔진\tr_lib'
         $code = "import sys;sys.path.insert(0," + (ConvertTo-Json $lib -Compress) + ");import fitz;print('OK')"
         $pdf = (Invoke-Probe $python.Exe ('-I -c "' + ($code -replace '"', '\"') + '"')) -eq 'OK'
+        $klib = Get-SafeChild $target '맞춤법\lib'
+        $kcode = "import sys;sys.path.insert(0," + (ConvertTo-Json $klib -Compress) + ");import kiwipiepy;print('OK')"
+        $kiwi = (Invoke-Probe $python.Exe ('-I -c "' + ($kcode -replace '"', '\"') + '"')) -eq 'OK'
     }
-    $report = [ordered]@{ package = $manifest.package; python = $(if ($python) { $python.Version } else { '없음 또는 3.11 미만' }); claudeCli = $(if ($claude) { $claude.Version } else { '없음' }); claudeLogin = '별도 로그인 필요/이 도구는 인증 상태를 확인하지 않음'; hancom = $hwp; pdfLayout = $pdf }
+    $report = [ordered]@{ package = $manifest.package; python = $(if ($python) { $python.Version } else { '없음 또는 3.11 미만' }); claudeCli = $(if ($claude) { $claude.Version } else { '없음' }); claudeLogin = '별도 로그인 필요/이 도구는 인증 상태를 확인하지 않음'; hancom = $hwp; pdfLayout = $pdf; spellKiwi = $kiwi }
     if (-not $CheckOnly) { Write-JsonFile (Get-SafeChild $target '설치점검.json') $report }
     Write-Host ($report | ConvertTo-Json) -ForegroundColor Cyan
     Write-Host 'Claude 로그인: 시작 메뉴 > 독서 지문 제작기 > Claude 로그인'
