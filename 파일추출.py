@@ -1001,7 +1001,7 @@ def load_pymupdf():
     """PDF 줄 위치를 재는 PyMuPDF. TR이 쓰는 tr_lib(업무용\\tr_lib)에서 찾는다."""
     for folder in (ENGINE / "tr_lib", HERE.parent / "tr_lib"):
         if folder.is_dir() and str(folder) not in sys.path:
-            sys.path.append(str(folder))
+            sys.path.insert(0, str(folder))
     for name in ("pymupdf", "fitz"):
         try:
             return __import__(name)

@@ -2,6 +2,8 @@
 [CmdletBinding()]
 param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'DokseoPassageGenerator'),
+    [switch]$OneClick,
+    [switch]$WithGemini,
     [switch]$Interactive,
     [switch]$InstallDependencies,
     [switch]$WithPdfLayout,
@@ -60,41 +62,57 @@ function Refresh-ToolPath {
     $env:PATH += ';' + (Join-Path $env:USERPROFILE '.local\bin')
 }
 function Find-Python {
-    # server.ps1과 동일한 탐색 우선순위를 사용한다.
-    $candidates = @("$env:LOCALAPPDATA\Programs\Python\Launcher\py.exe", "$env:WINDIR\py.exe")
+    # 3.13용 Windows 패키지를 우선 사용한다. py 기본 버전이 호환되지 않아도 다음 후보를 확인한다.
+    $candidates = @("$env:LOCALAPPDATA\Programs\Python\Python313\python.exe", "$env:ProgramFiles\Python313\python.exe",
+        "$env:LOCALAPPDATA\Programs\Python\Launcher\py.exe", "$env:WINDIR\py.exe")
     foreach ($name in 'py.exe', 'python.exe') {
-        $c = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
+        $c = Get-Command $name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($c) { $candidates += $c.Source }
     }
     foreach ($exe in $candidates | Select-Object -Unique) {
-        if (-not (Test-Path -LiteralPath $exe)) { continue }
-        if ((Split-Path $exe -Leaf) -eq 'python.exe' -and $exe -like '*\WindowsApps\*') { continue }
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+        if ($exe -like '*\WindowsApps\python.exe') { continue }
         $pre = if ((Split-Path $exe -Leaf) -eq 'py.exe') { '-3 ' } else { '' }
-        $out = Invoke-Probe $exe ($pre + '-I -c "import sys,json;print(json.dumps(dict(exe=sys.executable,version=list(sys.version_info[:3]))))"')
-        if (-not $out) { return $null }
-        try { $info = $out | ConvertFrom-Json } catch { return $null }
-        if ([int]$info.version[0] -ne 3 -or [int]$info.version[1] -lt 11) { return $null }
+        $out = Invoke-Probe $exe ($pre + '-I -B -c "import sys,json,struct;print(json.dumps(dict(exe=sys.executable,version=list(sys.version_info[:3]),bits=8*struct.calcsize(''P''))))"')
+        if (-not $out) { continue }
+        try { $info = $out | ConvertFrom-Json } catch { continue }
+        if ($info.bits -ne 64 -or $info.version[0] -ne 3 -or $info.version[1] -lt 11) { continue }
+        if ($OneClick -and $info.version[1] -gt 14) { continue }
+        if (-not (Test-Path -LiteralPath $info.exe -PathType Leaf)) { continue }
         return @{ Exe = $info.exe; Version = ($info.version -join '.') }
     }
-    return $null
 }
-function Find-Claude {
-    $c = Get-Command claude.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-    $path = if ($c) { $c.Source } else { Join-Path $env:USERPROFILE '.local\bin\claude.exe' }
-    if (Test-Path -LiteralPath $path) {
-        $v = Invoke-Probe $path '--version'
-        if ($v) { return @{ Exe = $path; Version = $v } }
-    }
-    return $null
+function Find-VerifiedCli([string]$name) {
+    $path = Get-DokseoCli $name
+    if (-not $path) { return }
+    if ($path -like '*.cmd') {
+        $v = Invoke-Probe "$env:WINDIR\System32\cmd.exe" ('/d /s /c ""' + $path + '" --version"')
+    } else { $v = Invoke-Probe $path '--version' 30 }
+    if ($v) { return @{ Exe = $path; Version = ($v -split '\r?\n')[0] } }
 }
 function Install-WinGetPackage([string]$id) {
-    $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
-    if (-not $winget) { throw 'WinGet가 없습니다. INSTALL.txt의 수동 설치 링크를 이용한 뒤 설치를 다시 실행하세요.' }
-    Write-Host "공식 WinGet 패키지 설치: $id (약관·관리자 요청은 화면에서 확인하세요.)"
-    # 약관을 대신 승인하지 않는다. 사용자가 해당 설치 화면에서 확인한다.
-    & $winget.Source install --id $id --exact --source winget --scope user
-    if ($LASTEXITCODE -ne 0) { throw "패키지 설치를 완료하지 못했습니다: $id (코드 $LASTEXITCODE)" }
+    $winget = Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $winget) { throw 'WinGet가 없습니다. Microsoft Store에서 앱 설치 관리자를 설치하거나 업데이트한 후 Install.cmd를 다시 실행하세요.' }
+    Write-Host "WinGet 설치 중 — $id"
+    & $winget.Source install --id $id --exact --source winget --scope user --silent | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "$id 설치 실패 (코드 $LASTEXITCODE). 인터넷 연결과 앱 설치 관리자 상태를 확인하세요." }
     Refresh-ToolPath
+}
+function Test-PythonFeature($python, [string]$lib, [string]$feature) {
+    if (-not $python) { return $false }
+    $probe = if ($feature -eq 'pdf') { 'import pymupdf; pymupdf.open().close()' }
+             else { 'from kiwipiepy import Kiwi; Kiwi().tokenize(''test'')' }
+    $argsText = '-I -B -X utf8 -c "import sys;sys.path.insert(0,sys.argv[1]);' + $probe + ';print(''OK'')" "' + $lib + '"'
+    return (Invoke-Probe $python.Exe $argsText 60) -eq 'OK'
+}
+function Install-PythonFeature($python, [string]$lib, [string]$package) {
+    if (-not (Invoke-Probe $python.Exe '-I -B -m pip --version')) {
+        & $python.Exe -I -m ensurepip --upgrade | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw 'Python pip 설치에 실패했습니다.' }
+    }
+    Write-Host "프로그램 전용 폴더에 $package 설치 중"
+    & $python.Exe -I -X utf8 -m pip install --disable-pip-version-check --no-input --upgrade --target $lib --prefer-binary $package | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "$package 설치에 실패했습니다." }
 }
 function New-AppShortcut([string]$path, [string]$script, [string]$working) {
     $shell = New-Object -ComObject WScript.Shell
@@ -109,7 +127,13 @@ function New-AppShortcut([string]$path, [string]$script, [string]$working) {
 
 try {
     if ($env:OS -ne 'Windows_NT' -or $PSVersionTable.PSEdition -ne 'Desktop') { throw 'Windows PowerShell 5.1에서 실행하세요.' }
-    if ($FilesOnly -and ($InstallDependencies -or $WithPdfLayout -or $WithSpellKiwi)) { throw 'FilesOnly는 의존성 설치 옵션과 함께 사용할 수 없습니다.' }
+    if ($OneClick) {
+        if ($Interactive -or $CheckOnly -or $FilesOnly) { throw '자동 설치와 다른 설치 모드를 함께 사용할 수 없습니다.' }
+        $InstallDependencies = $WithGemini = $WithPdfLayout = $WithSpellKiwi = $true
+        Write-Host '독서 지문 제작기 자동 설치' -ForegroundColor Cyan
+        Write-Host '프로그램 파일을 확인하고 필요한 실행 도구를 내려받습니다. 잠시 기다려 주세요.'
+    }
+    if ($FilesOnly -and ($InstallDependencies -or $WithPdfLayout -or $WithSpellKiwi -or $WithGemini)) { throw 'FilesOnly는 의존성 설치 옵션과 함께 사용할 수 없습니다.' }
     $target = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
     if ($CheckOnly -and -not $PSBoundParameters.ContainsKey('InstallDir')) { $target = $sourceRoot }
     if ($target -eq [IO.Path]::GetPathRoot($target).TrimEnd('\')) { throw '드라이브 루트에는 설치할 수 없습니다.' }
@@ -187,7 +211,10 @@ try {
     }
     if ($FilesOnly) { Write-Host '파일만 설치했습니다. 실행 환경 설치·로그인은 별도로 진행하세요.'; exit 0 }
     Refresh-ToolPath
-    $python = Find-Python; $claude = Find-Claude
+    . (Join-Path $sourceRoot 'setup\runtime.ps1')
+    $python = Find-Python
+    $claude = Find-VerifiedCli claude
+    $gemini = Find-VerifiedCli agy
     if ($Interactive -and -not $CheckOnly) {
         if (-not $python -or -not $claude) {
             $answer = Read-Host '없는 Python/Claude CLI를 WinGet로 설치할까요? (Y/N)'
@@ -198,40 +225,70 @@ try {
         $answer = Read-Host '내장 맞춤법 검사(토큰 0)의 띄어쓰기 판단용 Kiwi 형태소 분석기(약 200MB)도 설치할까요? (Y/N)'
         if ($answer -match '^[Yy]$') { $WithSpellKiwi = $true }
     }
-    if ($CheckOnly -and ($InstallDependencies -or $WithPdfLayout -or $WithSpellKiwi)) { throw '환경 점검 모드에서는 설치 옵션을 사용할 수 없습니다.' }
-    if ($InstallDependencies) {
-        if (-not $python) { Install-WinGetPackage 'Python.Python.3.13'; $python = Find-Python }
-        if (-not $claude) { Install-WinGetPackage 'Anthropic.ClaudeCode'; $claude = Find-Claude }
+    if ($CheckOnly -and ($InstallDependencies -or $WithPdfLayout -or $WithSpellKiwi -or $WithGemini)) { throw '점검 모드에서는 설치 옵션을 사용할 수 없습니다.' }
+    Write-Host '[1/5] Python'
+    if ($InstallDependencies -and -not $python) {
+        try { Install-WinGetPackage 'Python.Python.3.13' } catch { Write-Warning $_.Exception.Message }
+        $python = Find-Python
     }
-    if ($WithPdfLayout) {
-        if (-not $python) { throw '먼저 Python 3.11 이상을 설치하세요.' }
-        $lib = Get-SafeChild $target 'TR엔진\tr_lib'
-        & $python.Exe -I -m pip install --target $lib PyMuPDF
-        if ($LASTEXITCODE -ne 0) { throw 'PyMuPDF 설치를 완료하지 못했습니다.' }
+    Write-Host '[2/5] Claude Code CLI'
+    if ($InstallDependencies -and -not $claude) {
+        try { Install-WinGetPackage 'Anthropic.ClaudeCode' } catch { Write-Warning $_.Exception.Message }
+        $claude = Find-VerifiedCli claude
     }
-    if ($WithSpellKiwi) {
-        if (-not $python) { throw '먼저 Python 3.11 이상을 설치하세요.' }
-        $lib = Get-SafeChild $target '맞춤법\lib'
-        & $python.Exe -I -m pip install --target $lib kiwipiepy
-        if ($LASTEXITCODE -ne 0) { throw 'Kiwi 형태소 분석기 설치를 완료하지 못했습니다.' }
+    Write-Host '[3/5] Gemini (Antigravity CLI)'
+    if ($WithGemini -and -not $gemini) {
+        try { Install-WinGetPackage 'Google.AntigravityCLI' } catch { Write-Warning $_.Exception.Message }
+        $gemini = Find-VerifiedCli agy
+    }
+    Write-Host '[4/5] PDF 읽기 및 조판'
+    $lib = Get-SafeChild $target 'TR엔진\tr_lib'
+    $pdf = Test-PythonFeature $python $lib pdf
+    if ($WithPdfLayout -and $python -and -not $pdf) {
+        try { Install-PythonFeature $python $lib 'PyMuPDF>=1.24' } catch { Write-Warning $_.Exception.Message }
+        $pdf = Test-PythonFeature $python $lib pdf
+    }
+    Write-Host '[5/5] 맞춤법 및 띄어쓰기 검사'
+    $klib = Get-SafeChild $target '맞춤법\lib'
+    $kiwi = Test-PythonFeature $python $klib kiwi
+    if ($WithSpellKiwi -and $python -and -not $kiwi) {
+        try { Install-PythonFeature $python $klib 'kiwipiepy>=0.25' } catch { Write-Warning $_.Exception.Message }
+        $kiwi = Test-PythonFeature $python $klib kiwi
     }
     $hwp = $null -ne [Type]::GetTypeFromProgID('HWPFrame.HwpObject')
-    $pdf = $false; $kiwi = $false
-    if ($python) {
-        $lib = Get-SafeChild $target 'TR엔진\tr_lib'
-        $code = "import sys;sys.path.insert(0," + (ConvertTo-Json $lib -Compress) + ");import fitz;print('OK')"
-        $pdf = (Invoke-Probe $python.Exe ('-I -c "' + ($code -replace '"', '\"') + '"')) -eq 'OK'
-        $klib = Get-SafeChild $target '맞춤법\lib'
-        $kcode = "import sys;sys.path.insert(0," + (ConvertTo-Json $klib -Compress) + ");import kiwipiepy;print('OK')"
-        $kiwi = (Invoke-Probe $python.Exe ('-I -c "' + ($kcode -replace '"', '\"') + '"')) -eq 'OK'
+    $report = [ordered]@{
+        package = $manifest.package
+        python = $python.Version
+        pythonExe = $python.Exe
+        claudeCli = $claude.Version
+        antigravityCli = $gemini.Version
+        hancom = $hwp
+        pdfLayout = $pdf
+        spellKiwi = $kiwi
     }
-    $report = [ordered]@{ package = $manifest.package; python = $(if ($python) { $python.Version } else { '없음 또는 3.11 미만' }); claudeCli = $(if ($claude) { $claude.Version } else { '없음' }); claudeLogin = '별도 로그인 필요/이 도구는 인증 상태를 확인하지 않음'; hancom = $hwp; pdfLayout = $pdf; spellKiwi = $kiwi }
     if (-not $CheckOnly) { Write-JsonFile (Get-SafeChild $target '설치점검.json') $report }
-    Write-Host ($report | ConvertTo-Json) -ForegroundColor Cyan
-    Write-Host 'Claude 로그인: 시작 메뉴 > 독서 지문 제작기 > Claude 로그인'
-    Write-Host '한컴 한글이 없으면 문제지·해설지 HWP/PDF 추출 기능을 사용할 수 없습니다.'
-    if (-not $python -or -not $claude) { Write-Host '파일은 설치되었으나 필수 실행 환경이 준비되지 않았습니다. INSTALL.txt를 확인하세요.' -ForegroundColor Yellow; exit 2 }
-    Write-Host '필수 실행 파일 확인 완료. 본인 Claude 계정으로 로그인한 뒤 바탕화면 바로가기로 실행하세요.' -ForegroundColor Green
+    Write-Host ''
+    foreach ($item in ([ordered]@{'Python'=$python.Version; 'Claude Code'=$claude.Version; 'Gemini (agy)'=$gemini.Version; 'PyMuPDF'=$pdf; 'Kiwi'=$kiwi; '한컴 한글 (별도 설치)'=$hwp}).GetEnumerator()) {
+        if ($item.Value) {
+            $version = if ($item.Value -is [string]) { ' ' + $item.Value } else { '' }
+            Write-Host ("  [확인] " + $item.Key + $version) -ForegroundColor Green
+        } else { Write-Host ("  [미확인] " + $item.Key) -ForegroundColor Yellow }
+    }
+    if (-not $hwp) { Write-Host 'HWP·PDF 출력에는 한컴 한글이 필요합니다. 지문 제작과 검토는 한글 없이도 가능합니다.' }
+    if (-not $python -or -not $claude) {
+        Write-Host '필수 도구가 준비되지 않았습니다. 위의 오류와 INSTALL.txt를 확인하고 Install.cmd를 다시 실행하세요.' -ForegroundColor Red
+        exit 2
+    }
+    if (-not $CheckOnly -and -not $NoShortcuts) {
+        Write-Host '처음 사용하면 시작 메뉴 > 독서 지문 제작기 > Claude 로그인을 실행하세요.'
+        if ($gemini) { Write-Host 'Gemini도 사용하려면 같은 메뉴에서 Gemini 로그인을 실행하세요.' }
+        Write-Host '실행 방법은 바탕화면의 독서 지문 제작기 바로가기를 두 번 클릭하는 것입니다.'
+    }
+    if (($WithGemini -and -not $gemini) -or ($WithPdfLayout -and -not $pdf) -or ($WithSpellKiwi -and -not $kiwi)) {
+        Write-Host '기본 설치는 마쳤으나 일부 기능이 준비되지 않았습니다. Install.cmd를 다시 실행해 보세요.' -ForegroundColor Yellow
+        exit 3
+    }
+    Write-Host '필수 실행 환경 확인 완료' -ForegroundColor Green
     exit 0
 } catch {
     Write-Host ('설치/점검 중단: ' + $_.Exception.Message) -ForegroundColor Red

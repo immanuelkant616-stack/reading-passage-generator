@@ -3,22 +3,9 @@ try {
     Remove-Item Env:GEMINI_API_KEY -ErrorAction SilentlyContinue
     Remove-Item Env:GOOGLE_API_KEY -ErrorAction SilentlyContinue
     $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + (Join-Path $env:LOCALAPPDATA 'agy\bin') + ';' + (Join-Path $env:USERPROFILE '.local\bin') + ';' + $env:PATH
-    $cli = $null
-    foreach ($name in 'agy.exe', 'agy.cmd', 'agy') {
-        $c = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($c -and (Test-Path -LiteralPath $c.Source)) { $cli = $c.Source; break }
-    }
-    if (-not $cli) {
-        foreach ($cand in @(
-            (Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'),
-            (Join-Path $env:USERPROFILE '.local\bin\agy.exe')
-        )) {
-            if (Test-Path -LiteralPath $cand) { $cli = $cand; break }
-        }
-    }
-    if (-not $cli) {
-        throw 'Google Antigravity CLI(agy)가 설치되어 있지 않습니다. 원클릭_설치.cmd를 먼저 실행하세요.'
-    }
+    . (Join-Path $PSScriptRoot 'runtime.ps1')
+    $cli = Get-DokseoCli agy
+    if (-not $cli) { throw 'Antigravity CLI가 없습니다. Install.cmd를 다시 실행하세요.' }
     Write-Host '============================================================' -ForegroundColor Cyan
     Write-Host '  Gemini(Antigravity) 구독 계정 로그인' -ForegroundColor Cyan
     Write-Host '============================================================' -ForegroundColor Cyan

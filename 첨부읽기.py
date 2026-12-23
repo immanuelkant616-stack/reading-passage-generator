@@ -277,7 +277,7 @@ class Joiner:
         if ends and not self.keep and any(re.search("[가-힣]", t) for t in ends[:50]):
             lib = HERE / "맞춤법" / "lib"
             if lib.is_dir():
-                sys.path.append(str(lib))
+                sys.path.insert(0, str(lib))
             try:
                 from kiwipiepy import Kiwi
                 self.kiwi = Kiwi()
@@ -308,7 +308,7 @@ class Joiner:
 def read_pdf(data, limit):
     for folder in (HERE / "TR엔진" / "tr_lib", HERE.parent / "tr_lib"):
         if folder.is_dir():
-            sys.path.append(str(folder))
+            sys.path.insert(0, str(folder))
     try:
         import pymupdf as pm
     except ImportError:

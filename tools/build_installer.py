@@ -16,7 +16,7 @@ ROLES = ['구조설계자.md', '집필자_구조검토.md', '집필자.md', '검
 def build(output):
     names = ['Install.cmd', 'INSTALL.txt', 'README.md', 'CHANGELOG.md',
              '열기.ps1', 'server.ps1', 'loop.ps1', 'rewind.ps1', 'ui.ps1', '기출색인.py', '첨부읽기.py',
-             '파일추출.py', '해설지추출.py', '양식분석.py', '맞춤법점검.py', '맞춤법/규칙.tsv', '맞춤법/내규칙.txt', 'setup/install.ps1', 'setup/claude-login.ps1', 'setup/gemini-login.ps1', '대화상대.md'] + ROLES
+             '파일추출.py', '해설지추출.py', '양식분석.py', '맞춤법점검.py', '맞춤법/규칙.tsv', '맞춤법/내규칙.txt', 'setup/install.ps1', 'setup/runtime.ps1', 'setup/claude-login.ps1', 'setup/gemini-login.ps1', '대화상대.md'] + ROLES
     names += ['지침백업/기본/' + name for name in ROLES]
     names.append('지침백업/기본/맞춤법/내규칙.txt')
     for folder, extensions in [('TR엔진', {'.py', '.ps1'}), ('화면', {'.html', '.css', '.js', '.ico', '.png'})]:

@@ -71,24 +71,9 @@ function Or-None([string]$t, [string]$none) { if ($t) { $t } else { $none } }
 $Provider = if ($Provider) { $Provider.ToLower() } else { 'claude' }
 if ($Provider -ne 'gemini') { $Provider = 'claude' }
 
-$claude = (Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-if (-not $claude) { $claude = Join-Path $env:USERPROFILE '.local\bin\claude.exe' }
-
-function Find-AntigravityCli {
-  foreach ($name in 'agy.exe', 'agy.cmd', 'agy') {
-    $c = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($c -and (Test-Path -LiteralPath $c.Source)) { return $c.Source }
-  }
-  foreach ($cand in @(
-    (Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'),
-    (Join-Path $env:USERPROFILE '.local\bin\agy.exe'),
-    (Join-Path $env:LOCALAPPDATA 'Programs\antigravity\agy.exe')
-  )) {
-    if (Test-Path -LiteralPath $cand) { return $cand }
-  }
-  return $null
-}
-$agy = Find-AntigravityCli
+. (Join-Path $root 'setup\runtime.ps1')
+$claude = Get-DokseoCli claude
+$agy = Get-DokseoCli agy
 
 $webTools = 'WebSearch,WebFetch'
 
@@ -97,7 +82,7 @@ $webTools = 'WebSearch,WebFetch'
 function Start-AgentOnce([string]$roleFile, [string]$inputText, [string]$tools = '') {
   if ($Provider -eq 'gemini') {
     if (-not $agy -or -not (Test-Path -LiteralPath $agy)) {
-      throw 'Google Antigravity CLI(agy)를 찾지 못했습니다. 원클릭_설치.cmd를 실행해 설치하고 Google 계정으로 로그인해 주세요.'
+      throw 'Google Antigravity CLI(agy)를 찾지 못했습니다. Install.cmd를 실행해 설치하고 Google 계정으로 로그인해 주세요.'
     }
     $roleText = Read-Utf8 $roleFile
     $combinedInput = "[시스템 지시 — 아래 역할 지침을 최우선으로 따르라]`n" + $roleText + "`n`n---`n`n[작업 입력 자료]`n" + $inputText
@@ -143,6 +128,7 @@ function Start-AgentOnce([string]$roleFile, [string]$inputText, [string]$tools =
   # 'sonnet'만 넘기면 Claude Code가 고른 버전(12-23 현재 5.5)이 불리므로 버전을 정해 부른다. 새 버전이 나오면 여기만 고친다
   if ($Model) { $a += @('--model', $(if ($Model -eq 'sonnet') { 'claude-sonnet-5-6' } else { $Model })) }
   if ($Effort) { $a += @('--effort', $Effort) }
+  if (-not $claude) { throw 'Claude Code CLI가 없습니다. Install.cmd를 다시 실행하세요.' }
   $psi = New-Object Diagnostics.ProcessStartInfo $claude
   $psi.Arguments = ($a | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
   $psi.UseShellExecute = $false
@@ -334,7 +320,7 @@ function Start-ProofAgent([string]$inputText) {
   $saved = @($script:Provider, $script:Model, $script:Effort)
   $script:Provider = 'claude'; $script:Model = 'sonnet'; $script:Effort = 'low'
   try {
-    if (-not $claude) { throw 'Claude Code CLI(claude)를 찾지 못했습니다. 형식 검토는 Claude Sonnet으로 돌립니다 — 원클릭_설치.cmd로 설치하고 로그인해 주세요.' }
+    if (-not $claude) { throw 'Claude Code CLI(claude)를 찾지 못했습니다. 형식 검토는 Claude Sonnet으로 돌립니다 — Install.cmd로 설치하고 로그인해 주세요.' }
     return Start-Agent (Get-RolePath '문장검토자.md') $inputText
   } finally { $script:Provider, $script:Model, $script:Effort = $saved }
 }

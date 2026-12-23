@@ -74,6 +74,15 @@ function Write-Utf8([string]$p, [string]$t) { [IO.File]::WriteAllText($p, $t, $u
 
 # ── 파이썬 (기출 목록·한글 파일 추출) ───────────────────────
 function Get-Python {
+  # 설치 시 라이브러리를 확인한 인터프리터를 먼저 사용한다.
+  $report = Join-Path $root '설치점검.json'
+  if (Test-Path -LiteralPath $report) {
+    try {
+      $exe = (Get-Content -LiteralPath $report -Raw -Encoding UTF8 | ConvertFrom-Json).pythonExe
+      if ($exe -and [IO.Path]::IsPathRooted($exe) -and (Split-Path $exe -Leaf) -eq 'python.exe' -and
+          (Test-Path -LiteralPath $exe -PathType Leaf)) { return @{ Exe = $exe; Pre = '-I -X utf8' } }
+    } catch { }
+  }
   foreach ($c in @("$env:LOCALAPPDATA\Programs\Python\Launcher\py.exe", "$env:WINDIR\py.exe")) {
     if (Test-Path -LiteralPath $c) { return @{ Exe = $c; Pre = '-3 -I -X utf8' } }
   }

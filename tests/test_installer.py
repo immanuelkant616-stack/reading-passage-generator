@@ -1,7 +1,6 @@
 """Integration checks use temporary targets; never install packages or touch desktop shortcuts."""
 from pathlib import Path
 import hashlib
-import base64
 import json
 import os
 import shutil
@@ -60,6 +59,83 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(any('/기출/내장/' in p for p in self.names))
         for module in ['양식분석.py', '파일추출.py', '해설지추출.py']:
             self.assertTrue((self.source / module).is_file())
+
+    def test_one_click_launcher(self):
+        command = (self.source / 'Install.cmd').read_text(encoding='utf-8')
+        self.assertIn('setup\\install.ps1" -OneClick', command)
+        self.assertNotIn('-Interactive', command)
+        self.assertTrue((self.source / 'setup/runtime.ps1').is_file())
+
+    def test_one_click_clean_pc_and_repeat(self):
+        """Run the actual CMD with a temporary Desktop and simulated package installers."""
+        base = Path(self.case.name)
+        source = base / 'DokseoSetup'
+        shutil.copytree(self.source, source)
+        setup = source / 'setup/install.ps1'
+        text = setup.read_text(encoding='utf-8-sig')
+        # Keep every destination inside the test. WinGet, pip, and tool probes are simulated.
+        overrides = r"""
+function Install-WinGetPackage($id) {
+    Add-Content -LiteralPath "$env:DOKSEO_TEST\calls.txt" -Value $id
+    New-Item -Path "$env:DOKSEO_TEST\$id" -ItemType File | Out-Null
+}
+function Find-Python {
+    if (Test-Path "$env:DOKSEO_TEST\Python.Python.3.13") { return @{Version='3.13'; Exe='python.exe'} }
+}
+function Find-VerifiedCli($name) {
+    $id = if ($name -eq 'claude') { 'Anthropic.ClaudeCode' } else { 'Google.AntigravityCLI' }
+    if (Test-Path "$env:DOKSEO_TEST\$id") { return @{Version='1.0'} }
+}
+function Test-PythonFeature($python, $lib, $feature) { return (Test-Path -LiteralPath $lib) }
+function Install-PythonFeature($python, $lib, $package) {
+    Add-Content -LiteralPath "$env:DOKSEO_TEST\calls.txt" -Value $package
+    New-Item -Path $lib -ItemType Directory -Force | Out-Null
+}
+"""
+        for old, new in [
+            ("(Join-Path $env:LOCALAPPDATA 'DokseoPassageGenerator')", "(Join-Path $env:DOKSEO_TEST 'app')"),
+            ("[Environment]::GetFolderPath('Desktop')", "(Join-Path $env:DOKSEO_TEST 'Desktop')"),
+            ("[Environment]::GetFolderPath('Programs')", "(Join-Path $env:DOKSEO_TEST 'Programs')"),
+            ('    $python = Find-Python\n', overrides + '\n    $python = Find-Python\n'),
+        ]:
+            self.assertIn(old, text)
+            text = text.replace(old, new, 1)
+        setup.write_text(text, encoding='utf-8-sig')
+        manifest_path = source / 'setup/manifest.json'
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        item = next(f for f in manifest['files'] if f['path'] == 'setup/install.ps1')
+        item['sha256'] = hashlib.sha256(setup.read_bytes()).hexdigest()
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+        (base / 'Desktop').mkdir()
+        for _ in range(2):
+            result = subprocess.run([os.environ['ComSpec'], '/d', '/c', 'Install.cmd'], cwd=source,
+                                    input=b'\r\n', capture_output=True, timeout=60,
+                                    env=dict(os.environ, DOKSEO_TEST=str(base)))
+            self.assert_ok(result)
+        self.assertEqual((base / 'calls.txt').read_text().splitlines(), [
+            'Python.Python.3.13', 'Anthropic.ClaudeCode', 'Google.AntigravityCLI',
+            'PyMuPDF>=1.24', 'kiwipiepy>=0.25'])
+        link = base / 'Desktop/독서 지문 제작기.lnk'
+        self.assertTrue(link.is_file())
+        self.check_shortcut(link, base / 'app')
+        for name in ['독서 지문 제작기', 'Claude 로그인', 'Gemini 로그인']:
+            self.assertTrue((base / 'Programs/독서 지문 제작기' / (name + '.lnk')).is_file())
+        report = json.loads((base / 'app/설치점검.json').read_text(encoding='utf-8'))
+        self.assertTrue(report['pdfLayout'] and report['spellKiwi'])
+
+    def check_shortcut(self, link, app):
+        script = """
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:DOKSEO_LINK)
+@{arguments=$s.Arguments; working=$s.WorkingDirectory; target=$s.TargetPath} | ConvertTo-Json -Compress
+"""
+        result = subprocess.run([str(PS), '-NoProfile', '-Command', script],
+                                env=dict(os.environ, DOKSEO_LINK=str(link)), capture_output=True, timeout=30)
+        self.assert_ok(result)
+        info = json.loads(result.stdout.decode('utf-8-sig'))
+        self.assertIn(str(app / '열기.ps1'), info['arguments'])
+        self.assertEqual(info['working'], str(app))
+        self.assertTrue(info['target'].lower().endswith('powershell.exe'))
 
     def test_install_and_preserving_update(self):
         self.assert_ok(self.install())
@@ -130,22 +206,6 @@ class InstallerTests(unittest.TestCase):
         after = {p.relative_to(self.target).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                  for p in self.target.rglob('*') if p.is_file()}
         self.assertEqual(before, after)
-
-    def test_shortcut_metadata_in_temp_folder(self):
-        def literal(value):
-            return "'" + str(value).replace("'", "''") + "'"
-        link = Path(self.case.name) / 'test.lnk'
-        script = "$t=$null;$e=$null;$ast=[Management.Automation.Language.Parser]::ParseFile(" + literal(self.source / 'setup/install.ps1') + ",[ref]$t,[ref]$e);"
-        script += "$f=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'New-AppShortcut'},$false);. ([scriptblock]::Create($f.Extent.Text));"
-        script += 'New-AppShortcut ' + literal(link) + ' ' + literal(self.source / '열기.ps1') + ' ' + literal(self.source) + ';'
-        script += "$s=(New-Object -ComObject WScript.Shell).CreateShortcut(" + literal(link) + ");@{arguments=$s.Arguments;working=$s.WorkingDirectory;target=$s.TargetPath}|ConvertTo-Json -Compress"
-        result = subprocess.run([str(PS), '-NoProfile', '-EncodedCommand', base64.b64encode(script.encode('utf-16le')).decode()], capture_output=True, timeout=30)
-        self.assertEqual(result.returncode, 0)
-        info = json.loads(result.stdout.decode('utf-8-sig'))
-        self.assertIn(str(self.source / '열기.ps1'), info['arguments'])
-        self.assertEqual(info['working'], str(self.source))
-        self.assertTrue(info['target'].lower().endswith('powershell.exe'))
-
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

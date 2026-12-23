@@ -1,5 +1,17 @@
 # 독서 지문 제작기
 
+## [Windows 자동 설치 ZIP 다운로드](https://github.com/immanuelkant616-stack/reading-passage-generator/releases/latest/download/DokseoSetup-Windows.zip)
+
+1. 다운로드한 ZIP 전체를 압축 해제하고 **`DokseoSetup` → `Install.cmd`**를 두 번 클릭하세요.
+2. 설치가 완료되면 처음 사용하는 PC에서 **시작 메뉴 → 독서 지문 제작기 → Claude 로그인**을 실행하세요. Gemini를 사용한다면 같은 메뉴에서 Google 계정으로도 로그인하세요.
+3. 바탕화면의 **독서 지문 제작기** 바로가기를 실행하세요.
+
+Windows 10/11 x64와 인터넷 연결이 필요합니다. Windows 앱 설치 관리자(WinGet)와 pip로 빠진 도구를 설치합니다. 한글 파일로 출력하려면 데스크톱 한컴 한글을 따로 설치하고 사용할 양식을 등록하세요.
+
+[릴리스 및 SHA-256 확인](https://github.com/immanuelkant616-stack/reading-passage-generator/releases/latest) · [설치 문제 해결](INSTALL.txt)
+
+## 소개
+
 독서 지문 제작 과정을 빠르게 진행하기 위해 Claude와 함께 개발한 Windows용 제작·검토 도구입니다. 소재와 참고 지문으로 새 세트를 만들거나, 기존 지문·문항을 가져와 검토할 수 있습니다. 역할별 Claude 작업이 작성과 검토를 나누어 맡고, 사용자는 피드백을 보며 직접 고치거나 AI 수정을 요청합니다.
 
 2026년 12월 23일 갱신했습니다. [변경 기록](CHANGELOG.md)에서 기능별 변경점을 확인할 수 있습니다. 이 버전에는 문제지·해설지 양식이 포함되지 않습니다. 한글 파일로 추출할 때 각 종류에 맞는 견본을 한 번씩 등록하세요.
@@ -38,17 +50,18 @@
 | --- | --- |
 | Windows와 Windows PowerShell 5.1 | 프로그램 실행 |
 | 설치 및 로그인을 마친 Claude CLI | 지문·문항 생성과 검토 |
+| Google Antigravity CLI (agy) | Gemini를 선택한 작업 |
 | Edge 또는 기본 웹 브라우저 | 제작 화면 표시 |
-| Python 3.11 이상 권장 | 기출 색인, 한글 파일 추출, 내장 TR 기능 |
+| Python 3.11~3.14 x64 (자동 설치 시 3.13 우선) | 기출 색인, 한글 파일 추출, 내장 TR 기능 |
 | 데스크톱 한컴 한글의 `HWPFrame.HwpObject` COM | HWP·PDF 문제지 추출 |
-| PyMuPDF(선택) | 지문 `[A]` 구간의 줄 위치 측정과 대괄호 배치 |
+| PyMuPDF | PDF 첨부 및 지문 `[A]` 구간의 줄 위치 측정과 대괄호 배치 |
 | Kiwi 형태소 분석기(선택, `맞춤법\lib`) | 내장 검사의 띄어쓰기(조사·어미·관형어·보조 용언) 판단. 없어도 규칙 검사는 됨 |
 
 웹 화면은 정적 HTML/CSS/JavaScript입니다. npm 설치나 웹 빌드 과정은 없습니다. 기출 색인은 Python 표준 라이브러리만 사용하며, 한글 자동화는 PowerShell COM을 사용하므로 `python-docx`, `pywin32`가 필요하지 않습니다.
 
 ## 시작하기
 
-다른 Windows PC에 설치하려면 **[설치 안내](INSTALL.txt)**를 참고하세요. 제공된 설치 ZIP 전체를 압축 해제하고 `Install.cmd`를 두 번 클릭하면 파일 복사·환경 점검·바로가기 생성을 진행합니다. 누락된 Python·Claude CLI와 선택적 PyMuPDF 설치를 요청할 수 있습니다. Claude 로그인과 한컴 한글 설치는 대상 PC에서 직접 진행합니다.
+자동 설치는 Python, Claude Code, Gemini용 Antigravity CLI, PyMuPDF, Kiwi를 점검합니다. 이미 사용할 수 있는 항목은 다시 설치하지 않습니다. [설치 안내](INSTALL.txt)에서 수동 설치 경로 지정과 재설치 방법을 확인할 수 있습니다.
 
 배포용 ZIP은 원본 저장소에서 다음 명령으로 만듭니다. 생성된 ZIP과 `.sha256` 파일은 `dist/`에 저장되며 Git에는 포함하지 않습니다.
 
