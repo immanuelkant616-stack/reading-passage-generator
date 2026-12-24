@@ -384,11 +384,13 @@ def build_hs_generic(fx, d, mtext, cfg, start, cover, warn):
                 s = T.slice(i)
                 cells = [c.get("text", "") for row in (n.rows or []) for c in row if isinstance(c, dict)]
                 vis = [re.sub(r"<[^>]+>", "", c).strip() for c in cells]
-                num_i = next((k for k, v in enumerate(vis) if re.match(r"^\[\s*\d", v)), None)
+                bare = [re.sub(r"\{\.[^}]*\}|[\[\]\\]", "", v).strip() for v in vis]      # '[\\[]{.c8}1~3…'처럼 꾸민 번호 칸도 알아본다
+                num_i = next((k for k, v in enumerate(vis) if re.match(r"^\[\s*\d", v)
+                              or re.fullmatch(r"\d{1,2}\s*[~～∼\-–]\s*\d{1,2}", bare[k])), None)
                 rest = [k for k in range(len(cells)) if k != num_i and vis[k]]
                 if num_i is not None:
                     s = s.replace(cells[num_i], fx.set_head_text(cells[num_i], start, end_no, []), 1)
-                short = [k for k in rest if len(vis[k]) <= 12]
+                short = [k for k in rest if len(bare[k]) <= 12]
                 if short and d["분야"]:
                     s = s.replace(cells[short[0]], clean(fx, d["분야"]), 1)
                 longs = [k for k in rest if k not in short[:1]]
@@ -723,6 +725,7 @@ def run_generic(a, fx, job, out_dir, d, src, warn, tdir, cfg):
         fx.set_number_start(document.root, a.start)
     fit_columns(document.root, warn)
     fx.apply_char_styles(document.root, fx.learn_char_styles(source.root))
+    fx.clean_markup(document.root, source)
 
     target = fx.unique(out_dir / f"{fx.job_title(job)}_해설지.hwp")
     with tempfile.TemporaryDirectory(prefix="dokseo-hs-") as tmp:

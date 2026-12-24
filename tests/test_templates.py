@@ -50,6 +50,26 @@ class TemplateTests(unittest.TestCase):
             name, cfg = templates.add_template(self.src, '공통', kind=kind)
         return templates.template_path(name, kind), cfg
 
+    def test_update_numbered_diagonal_footer_total(self):
+        root = ET.fromstring('''
+            <HWPML>
+              <HEAD><MAPPINGTABLE><BORDERFILLLIST>
+                <BORDERFILL Id="7" Slash="2"/>
+              </BORDERFILLLIST></MAPPINGTABLE></HEAD>
+              <BODY><SECTION>
+                <P><TEXT><CHAR>16</CHAR></TEXT></P>
+                <FOOTER><TABLE><ROW><CELL BorderFill="7"><PARALIST>
+                  <P><TEXT><AUTONUM NumberType="Page"/><CHAR/></TEXT></P>
+                  <P><TEXT><CHAR>16</CHAR></TEXT></P>
+                </PARALIST></CELL></ROW></TABLE></FOOTER>
+              </SECTION></BODY>
+            </HWPML>
+        ''')
+        self.assertTrue(fx.update_footer_totals(root, 2))
+        self.assertEqual(root.find('.//FOOTER//P[2]/TEXT/CHAR').text, '2')
+        self.assertEqual(root.find('./BODY/SECTION/P/TEXT/CHAR').text, '16')
+        self.assertFalse(fx.update_footer_totals(root, 2))
+
     def test_user_only(self):
         legacy = self.root / '해설지' / '.tr'
         legacy.mkdir(parents=True)

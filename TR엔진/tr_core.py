@@ -773,7 +773,7 @@ def hancom(mode, source, output, pdf=None, verify_xml=None):
         raise RuntimeError("한컴 변환은 Windows PowerShell과 설치된 데스크톱 한글이 필요합니다.")
     script = Path(__file__).with_name("tr_hancom.ps1")
     args = [str(shell), "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy",
-            "RemoteSigned", "-File", str(script), "-Mode", mode, "-Source", str(source),
+            "Bypass", "-File", str(script), "-Mode", mode, "-Source", str(source),
             "-Output", str(output)]
     if pdf is not None:
         args.extend(("-Pdf", str(pdf)))
@@ -785,7 +785,11 @@ def hancom(mode, source, output, pdf=None, verify_xml=None):
     except subprocess.TimeoutExpired as error:
         raise RuntimeError("한컴 응답 시간이 초과되었습니다. 한글 창의 파일 접근 또는 암호 창을 확인하세요.") from error
     if result.returncode or not output.is_file():
-        detail = (result.stderr or result.stdout).decode("utf-8", errors="replace").strip()
+        raw = result.stderr or result.stdout
+        try:
+            detail = raw.decode("utf-8").strip()
+        except UnicodeDecodeError:
+            detail = raw.decode("cp949", errors="replace").strip()
         raise RuntimeError(detail or "한컴에서 변환 파일을 만들지 못했습니다.")
 
 

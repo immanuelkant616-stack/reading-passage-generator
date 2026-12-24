@@ -6,6 +6,8 @@
        세트머리([1~3] 다음 글을 읽고…) · 지문 제목((가)·(나)) · 지문 문단 · 그림·그림 설명 ·
        지문 아래 빈 줄(반줄) · 발문(자동 번호/글자 번호) · <보기>(표·상자·문단 테두리) · 선지 · 문항 사이 빈 줄 ·
        [A] 괄호 개체.
+       영역별 견본을 모아 둔 서식 파일(<화법과 작문 서식> … <독서 서식> …)이면 독서 구역의 견본만 쓰고, 한 지문 세트와
+       (가)·(나) 세트를 따로 읽어 둔다. 메모는 규칙으로만 참고한다(결과 파일에서는 파일추출.py가 지운다).
      견본 글이 없는 역할은 한글 '스타일' 이름(지문, 발문, 선지, 보기, 반줄 …)으로 찾는다.
      해설지(--kind hs)는 세트 머리·EBS 연계·지문 해설(틀 표 또는 소제목+본문)·문단별 핵심·문항 머리([정답] ③ 등)·
      출제 의도/문항(보기) 해설/정답 해설/오답 해설 소제목(따로 줄 또는 한 줄에 이어 씀)·선지 해설·상자·내용 표·
@@ -42,7 +44,7 @@ import tr_md  # noqa: E402
 TEMPLATES = HERE / "양식"
 USER_TEMPLATES = TEMPLATES / "사용자"
 CONFIG = "양식설정.json"
-CONFIG_VERSION = 5
+CONFIG_VERSION = 7
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
 
 # ---------------------------------------------------------------- 등록 (한글 → TR 프로젝트)
@@ -73,12 +75,28 @@ def write_state(path, text):
         pass
 
 
+def check_source(path):
+    """한글이 읽게 해 주지 않는 파일(배포용·암호)은 까닭을 알려 주고 멈춘다. 보호를 풀지는 않는다."""
+    if Path(path).suffix.lower() != ".hwp":
+        return
+    data = Path(path).read_bytes()
+    at = data.find(b"HWP Document File")
+    if at < 0 or len(data) < at + 40:
+        return
+    flags = int.from_bytes(data[at + 36:at + 40], "little")
+    if flags & 4:
+        raise ValueError("배포용(편집 제한) 문서라 양식으로 쓸 수 없습니다. 편집할 수 있는 원본 한글 파일을 넣어 주세요.")
+    if flags & 2:
+        raise ValueError("암호가 걸린 문서라 양식으로 쓸 수 없습니다. 암호를 없애고 저장한 파일을 넣어 주세요.")
+
+
 def export_template(source, project, source_name="", kind="q"):
     """tr_core.export_project와 같되, 양식에 필요 없는 AI용.md·텍스트.md는 만들지 않는다."""
     from tr_manuscript import write_manuscript
     source, project = Path(source).resolve(strict=True), Path(project).resolve()
     if source.suffix.lower() not in (".hwp", ".hwpx"):
         raise ValueError(".hwp 또는 .hwpx 파일만 양식으로 쓸 수 있습니다.")
+    check_source(source)
     project.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="dokseo-tpl-", dir=project.parent) as temporary:
         staged = Path(temporary) / "project"
@@ -126,9 +144,12 @@ SET_HEAD_RE = re.compile(r"^\s*\[\s*\d{1,2}\s*[~～∼\-–]\s*\d{1,2}\s*\]")
 SET_HEAD_WORDS = re.compile(r"다음 글을 읽고|읽고 물음에 답하시오|물음에 답하시오")
 TITLE_RE = re.compile(r"^\s*[\(\[]\s*[가-하]\s*[\)\]]\s*$")
 OPTION_RE = re.compile(r"^\s*[①-⑤]")
-NUM_STEM_RE = re.compile(r"^\s*\d{1,2}\s*[.．]\s*\S")
-BOGI_LABEL_RE = re.compile(r"^\s*<\s*보\s*기\s*>\s*$")
-BOGI_IN_RE = re.compile(r"<\s*보\s*기\s*>")
+WS = r"[ \t\xa0\u2000-\u200b\u3000]"
+NUM_STEM_RE = re.compile(r"^\s*(?:(?:문제|문항|문|Q)\s*)?\d{1,3}\s*(?:[.．)\]:]|번[.)]?)\s*\S")
+ASK_RE = re.compile(r"[?？]|것은|시오|고르|[쓰하]라\b")
+ALT_OPTION_RE = re.compile(r"^\s*(?:\(\s*([1-5])\s*\)|([1-5])\s*\))")      # (1) 또는 1) 꼴 선지
+BOGI_LABEL_RE = re.compile(r"^\s*(?:[<〈《\[【(]\s*보\s*기\s*\d?\s*[>〉》\]】)]|보\s*기)\s*$")
+BOGI_IN_RE = re.compile(r"[<〈《\[【]\s*보\s*기\s*\d?\s*[>〉》\]】]")
 BRACKET_LABEL_RE = re.compile(r"^\s*\[?\s*[A-Z]\s*\]?\s*$")
 OBJ_TOKEN = re.compile(r"⟦[^⟧]*⟧")
 PIC_TOKEN = re.compile(r"⟦(?:그림|사진)\s+([A-Z]\d{4})⟧")
@@ -180,6 +201,7 @@ class Source:
         head = self.root.find("HEAD")
         self.styles = {s.get("Id"): s for s in head.iter("STYLE")}
         self.parashapes = {p.get("Id"): p for p in head.iter("PARASHAPE")}
+        self.charshapes = {c.get("Id"): c for c in head.iter("CHARSHAPE")}
         self.parent = {c: p for p in self.root.iter() for c in p}
 
     def el(self, ident):
@@ -217,6 +239,25 @@ class Source:
     def p_text(self, p):
         return "".join(tr_core.Document.plain_text(p) or "").strip()
 
+    def p_raw(self, ident):
+        return "".join(tr_core.Document.plain_text(self.el(ident)) or "")
+
+    def memos(self):
+        """메모 글 목록."""
+        return [" ".join(self.p_text(p) for p in f.iter("P")).strip()
+                for f in self.root.find("BODY").iter("FIELDBEGIN") if f.get("Type") == "Memo"]
+
+    def char_style(self, name):
+        """글자 스타일 이름 → 글자 모양 번호."""
+        return next((s.get("CharShape") for s in self.styles.values()
+                     if s.get("Type") == "Char" and s.get("Name", "").strip() == name and s.get("CharShape")), None)
+
+    def look(self, ident):
+        """문단의 (문단 모양, 글자 모양)."""
+        e = self.el(ident)
+        t = e.find("TEXT") if e is not None else None
+        return (e.get("ParaShape") if e is not None else None, t.get("CharShape") if t is not None else None)
+
     def para_style_ids(self):
         return [(s.get("Id"), s.get("Name", ""), s.get("ParaShape"), s.get("CharShape"))
                 for s in self.styles.values() if s.get("Type", "Para") == "Para"]
@@ -225,8 +266,8 @@ class Source:
 def container_lists(element):
     """개체 안의 글 목록(PARALIST)들: (PARALIST, 칸 주소 또는 None)."""
     out = []
-    if element.tag == "TABLE":
-        for cell in element.iter("CELL"):
+    if element.tag == "TABLE":      # 칸 안에 또 든 표의 칸은 세지 않는다
+        for cell in element.findall("ROW/CELL"):
             pl = cell.find("PARALIST")
             if pl is not None:
                 out.append((pl, (int(cell.get("RowAddr", "0")), int(cell.get("ColAddr", "0")))))
@@ -236,7 +277,81 @@ def container_lists(element):
     return out
 
 
+# ── 영역별 견본 모음(서식 파일) ──
+SECTION_RE = re.compile(r"^\s*[<〈《【\[]\s*([^<>〈〉《》【】\[\]]{1,24}?)\s*(?:서식|양식|견본)\s*[>〉》】\]]\s*$")
+VARIANT_KEYS = ("set_head", "gap_after_head", "title", "passage", "group_gap", "after_passage", "stem", "option",
+                "item_gap", "item_gap_default", "picture", "caption", "bogi", "stem_style", "option_sep", "styles",
+                "style_fallback", "role_style", "mark_colon")
+
+
+def guide_windows(nodes, kinds):
+    """'<독서 서식>' 같은 구역 제목이 있는 서식 파일이면 {제목, 처음 제목 문단, 세트들}. 아니면 None."""
+    labels = []
+    for i, n in enumerate(nodes):
+        m = SECTION_RE.match(visible(n.text)) if n.kind == "para" else None
+        if m and not SET_HEAD_RE.match(visible(n.text)):
+            labels.append((i, m.group(1).strip()))
+    reading = sorted((x for x in labels if "독서" in x[1] or "비문학" in x[1]), key=lambda x: len(x[1]))
+    if len(labels) < 2 or not reading:
+        return None
+    at, name = reading[0]          # '독서+작문'보다 '독서'
+    end = next((i for i, _ in labels if i > at), len(nodes))
+    heads = [i for i in range(at, end) if kinds[i] == "set_head"]
+    sets = [(h, heads[k + 1] if k + 1 < len(heads) else end) for k, h in enumerate(heads)]
+    sets = [(a, b) for a, b in sets if any(kinds[i] == "stem" for i in range(a, b))
+            and any(kinds[i] == "option" for i in range(a, b))]
+    if not sets:
+        return None
+    first_head = kinds.index("set_head")
+    lead = next((nodes[i].ident for i, _ in labels if i < first_head), None)
+    return {"section": name, "sets": sets, "lead": lead}
+
+
+def guide_kinds(src, nodes, kinds):
+    """서식 파일은 견본 글이 '지문은 ‘지문’ 스타일 적용.' 같은 안내 글이라, 글이 아니라 스타일 이름으로 역할을 본다."""
+    out = list(kinds)
+    for i, n in enumerate(nodes):
+        if kinds[i] != "text":
+            continue
+        name = src.style_name(n.ident).strip()
+        if re.search(r"^\(?\s*가\s*[,)]", name):
+            out[i] = "title"
+        elif re.search(r"반\s*줄|지문\s*아래", name):
+            out[i] = "after"
+        elif name not in ("지문", "본문") or visible(n.text).startswith("※"):
+            out[i] = "note"
+    return out
+
+
 def analyze(project):
+    """양식 하나의 역할 찾기. 영역별 견본 모음이면 독서 구역의 한 지문 세트·(가)(나) 세트를 variants에 나눠 담는다."""
+    cfg = analyze_window(project)
+    guide = cfg.pop("_guide", None)
+    if not guide:
+        return cfg
+    variants = {}
+    for window in guide["sets"]:
+        try:
+            v = analyze_window(project, window)
+        except ValueError:
+            continue
+        v.pop("_guide", None)
+        variants.setdefault("multi" if v["title"] else "single", v)
+    if not variants:
+        return cfg
+    base = variants.get("multi") or variants["single"]
+    base["variants"] = {k: {x: v[x] for x in VARIANT_KEYS if x in v} for k, v in variants.items()}
+    colon = next((v["mark_colon"] for v in variants.values() if v.get("mark_colon")), "")
+    for v in base["variants"].values():
+        v["mark_colon"] = colon
+    base["guide"] = dict(base["guide"], section=guide["section"], lead=guide["lead"])
+    if not base["bracket"]:
+        base["bracket"] = cfg["bracket"]
+    return base
+
+
+def analyze_window(project, window=None):
+    """window = 견본으로 쓸 세트의 (처음, 끝) 순번. None이면 문제 영역 전체."""
     project = Path(project)
     src = Source(project)
     text = (project / tr_core.LOCAL / "manuscript.md").read_text(encoding="utf-8-sig")
@@ -258,13 +373,18 @@ def analyze(project):
                 return "title"
             if OPTION_RE.match(p):
                 return "option"
-            if (n.prefix == "⟦번호⟧" and len(p) > 3) or (NUM_STEM_RE.match(p) and ("?" in p or "것은" in p)):
+            if alt_options and ALT_OPTION_RE.match(p) and not ASK_RE.search(p):
+                return "option"
+            if n.prefix == "⟦번호⟧" and n.ident in auto_options:
+                return "option"
+            if (n.prefix == "⟦번호⟧" and len(p) > 3) or (NUM_STEM_RE.match(p) and ASK_RE.search(p)):
                 return "stem"
             if BOGI_LABEL_RE.match(p):
                 return "bogi_label"
             return "text"
         return "box"
 
+    alt_options, auto_options = option_forms(src, nodes)
     kinds = [kind(n) for n in nodes]
     # 문제 영역: 첫 세트머리(없으면 첫 지문 글)부터
     first = next((i for i, k in enumerate(kinds) if k == "set_head"), None)
@@ -277,19 +397,32 @@ def analyze(project):
             first -= 1
         while kinds[first] == "empty":
             first += 1
-    last_item = max(i for i, k in enumerate(kinds) if k in ("option", "stem"))
+    stem_i = next((i for i, k in enumerate(kinds) if k == "stem"), None)
+    if stem_i is not None and stem_i < first and "option" in kinds[stem_i:first]:      # 세트머리 없는 문항이 먼저 나오는 시험지
+        first = stem_i
+    items = [i for i, k in enumerate(kinds) if k in ("option", "stem")]
+    if not items:
+        raise ValueError("양식에서 문항(발문·선지)을 찾지 못했습니다. 발문(1. …?)과 선지(①~⑤)가 있는 문제지를 넣어 주세요.")
+    last_item = max(items)
     end = last_item + 1
-    while end < len(nodes) and kinds[end] == "empty":
+    while end < len(nodes) and (kinds[end] in ("empty", "pic") or (      # 마지막 문항에 딸린 그림·상자까지
+            kinds[end] == "box" and not FRAME_WORDS.search(node_plain(nodes[end])) and "확인" not in node_plain(nodes[end]))):
         end += 1
 
-    cfg = {"version": CONFIG_VERSION, "region": [nodes[first].line, nodes[end].line if end < len(nodes) else furn_at],
+    region_first, region_end = first, end
+    guide = guide_windows(nodes, kinds)
+    if window:
+        kinds = guide_kinds(src, nodes, kinds)
+        first, end = window
+
+    cfg = {"version": CONFIG_VERSION, "region": [nodes[region_first].line, nodes[region_end].line if region_end < len(nodes) else furn_at],
            "set_head": None, "frames": [], "gap_after_head": [], "title": [], "passage": [], "group_gap": [],
            "after_passage": [], "stem": [], "option": [], "item_gap": [], "picture": None, "caption": None,
            "bogi": None, "bracket": None, "removed": [], "styles": {}, "warnings": warn}
 
     # 세트마다 상태 기계로 역할을 나눈다
     set_no, state, pending_empty, first_passage_seen = 0, "head", [], False
-    bogi_nodes, item_gaps_by_q = [], []
+    bogi_nodes, item_gaps_by_q, blanks, set_of, big_boxes = [], [], [], {}, []
     for i in range(first, end):
         n, k = nodes[i], kinds[i]
         if k == "set_head":
@@ -301,6 +434,19 @@ def analyze(project):
         if k == "empty":
             pending_empty.append(n.ident)
             continue
+        if k == "note":
+            continue
+        if k == "after":
+            if state == "passage" and not cfg["after_passage"]:
+                cfg["after_passage"] = [n.ident]
+            pending_empty = []
+            continue
+        set_of[n.ident] = set_no
+        if k == "box" and state in ("head", "passage") and len(node_plain(n)) >= 200:
+            big_boxes.append((i, set_no))      # 지문이 든 상자일 수 있다
+            continue
+        if state == "head" and k == "stem":      # 지문 자리가 빈 줄뿐인 서식
+            blanks, pending_empty, state = blanks or list(pending_empty), [], "items"
         if state == "head":
             if k == "box":
                 if set_no <= 1 and not first_passage_seen:
@@ -354,7 +500,8 @@ def analyze(project):
             elif k == "option":
                 cfg["option"].append(n.ident)
             elif k == "box":
-                if BOGI_IN_RE.search(node_plain(n)) and n.kind in ("div", "table"):
+                if n.kind in ("div", "table") and (has_bogi_label(n) or (bogi_nodes and bogi_nodes[-1] is prev_node(nodes, kinds, i)
+                                                                         and kinds[nodes.index(bogi_nodes[-1])] == "bogi_label")):
                     bogi_nodes.append(n)
                 else:
                     cfg["removed"].append(i)
@@ -372,6 +519,10 @@ def analyze(project):
     cfg["item_gap"] = item_gaps
     # 견본의 문항 사이 빈 줄은 단 끝을 채우느라 들쭉날쭉하므로, 가장 짧은 것(최대 2줄)을 기본으로
     cfg["item_gap_default"] = max(1, min([len(g) for g in item_gaps_by_q if g] + [2]))
+
+    if not window:
+        pick_samples(src, cfg, nodes, kinds, set_of, set_no, blanks, big_boxes)
+        cfg["removed"] += [i for i, _ in big_boxes if nodes[i].ident != (cfg.get("passage_box") or {}).get("id")]
 
     # <보기>
     cfg["bogi"] = analyze_bogi(src, bogi_nodes, warn)
@@ -402,8 +553,20 @@ def analyze(project):
     cfg["cover"] = {"text": cover_text, "ids": cover_ids}
 
     # 발문 번호·선지 구분·기호 글자
-    cfg["stem_style"] = stem_style(nodes, kinds, first, end)
-    cfg["option_sep"] = option_sep(nodes, kinds, first, end)
+    cfg["stem_style"] = stem_style(nodes, kinds, first, end, None if window else set(cfg["stem"]))
+    cfg["option_sep"] = option_sep(nodes, kinds, first, end, None if window else set(cfg["option"]))
+    raws = {n.ident: n.text for n in nodes if n.kind == "para"}
+    cfg["option_lead"] = common_lead(raws, cfg["option"])
+    cfg["passage_lead"] = common_lead(raws, cfg["passage"]) if not cfg.get("passage_box") else common_lead(
+        {x: src.p_raw(x) for x in cfg["passage"]}, cfg["passage"])
+    if not window and not guide:
+        same = {src.style_name(x) for x in cfg["passage"]}
+        early = [i for i in range(region_first) if kinds[i] == "text" and len(visible(nodes[i].text)) >= 80 and src.style_name(nodes[i].ident) in same]
+        cfg["draft"] = [nodes[i].ident for i in range(early[0], region_first) if kinds[i] in ("text", "empty")] if early else []
+    cfg["option_mark"] = "auto" if set(cfg["option"]) & auto_options else (alt_options or "")
+
+    if window:
+        guide_rules(src, cfg, nodes, kinds, first, end)
 
     # 스타일 이름 (화면 보고용) + 견본이 없는 역할의 스타일
     roles = {"set_head": [cfg["set_head"]["id"]] if cfg["set_head"] else [], "title": cfg["title"],
@@ -417,6 +580,11 @@ def analyze(project):
         if names:
             cfg["styles"][role] = names.most_common(1)[0][0]
     cfg["style_fallback"] = style_fallback(src, cfg)
+    cfg["memos"] = len(src.memos())
+    if window:
+        cfg["role_style"] = role_styles(src, cfg)
+    elif guide:
+        cfg["_guide"] = guide
 
     # 꼭 있어야 하는 것
     if not cfg["passage"]:
@@ -426,9 +594,216 @@ def analyze(project):
     return cfg
 
 
+def most_common_look(src, ids, para_only=False):
+    """같은 모양끼리만 남긴다(가장 흔한 모양, 같으면 먼저 나온 것)."""
+    looks = [src.look(x)[:1] if para_only else src.look(x) for x in ids]
+    if not looks:
+        return []
+    best = max(dict.fromkeys(looks), key=looks.count)
+    return [x for x, lk in zip(ids, looks) if lk == best]
+
+
+def guide_rules(src, cfg, nodes, kinds, first, end):
+    """서식 파일의 견본 글·메모에 적힌 규칙을 설정으로 옮긴다."""
+    cfg["stem"] = most_common_look(src, cfg["stem"], para_only=True)
+    cfg["option"] = most_common_look(src, cfg["option"], para_only=True)
+    cfg["passage"] = most_common_look(src, cfg["passage"], para_only=True)
+    cfg["item_gap"] = most_common_look(src, cfg["item_gap"])
+    cfg["removed"] = []
+    told = src.memos() + [visible(x.text) for n in nodes[first:end] for x in ([n] if n.kind == "para" else tr_md.walk_nodes(n))
+                          if x.kind == "para"]
+    raw = " ".join(nodes[i].text for i in range(first, end) if kinds[i] in ("stem", "option", "set_head"))
+    # 발문·선지·<보기>의 알파벳과 [A]는 '기호' 글자
+    alpha = src.char_style("기호") if any("알파벳" in t and "기호" in t for t in told) else None
+    # 번호 범위는 문자표의 물결표(∼)
+    tilde = "∼" in raw or any("물결" in t for t in told)
+    cfg["guide"] = {"alpha": f"c{alpha}" if alpha else "", "tilde": bool(tilde)}
+    # 낱말 풀이 선지 'ⓐ　:　　내용'의 콜론 앞뒤 빈칸
+    m = re.search(r"[①-⑤]\s*[ⓐ-ⓩ]([ 　]*:[ 　]*)", " ".join(nodes[i].text for i in range(first, end) if kinds[i] == "option"))
+    cfg["mark_colon"] = m.group(1) if m else ""
+
+
+def role_styles(src, cfg):
+    """역할 → 그 문단 스타일의 정의된 모양(견본에서 줄 간격 등을 손댄 것은 따르지 않는다). 발문은 자동 번호 때문에 문단 모양은 견본대로."""
+    by_name = {}
+    for sid, name, ps, cs in src.para_style_ids():
+        by_name.setdefault(name, {"id": sid, "name": name, "parashape": ps, "charshape": cs})
+    out = {}
+    for role in ("passage", "title", "after_passage", "stem", "option", "bogi"):
+        st = by_name.get(cfg["styles"].get(role, ""))
+        if st and st["name"] != "바탕글":
+            out[role] = dict(st, parashape=None) if role == "stem" else st
+    return out
+
+
+def common_lead(raws, ids):
+    """그 역할의 견본 문단들이 글 앞에 똑같이 두는 빈칸·탭."""
+    leads = Counter(re.match(WS + "*", plain(raws[x])).group(0) for x in ids if raws.get(x))
+    if not leads:
+        return ""
+    lead, n = leads.most_common(1)[0]
+    return lead if n * 10 >= 6 * sum(leads.values()) else ""
+
+
+def is_dark(src, ident):
+    """바탕이 짙은 상자(표지 띠 등)인가. 본문 상자의 본보기로 쓰지 않는다."""
+    e = src.el(ident)
+    fills = {b.get("Id"): b for b in src.root.find("HEAD").iter("BORDERFILL")}
+    for c in [e] + e.findall("ROW/CELL") if e is not None else []:
+        b = fills.get(c.get("BorderFill"))
+        w = b.find(".//WINDOWBRUSH") if b is not None else None
+        v = int(w.get("FaceColor", "4294967295")) if w is not None else 4294967295
+        if v <= 0xFFFFFF and (v & 255) + (v >> 8 & 255) + (v >> 16 & 255) < 300:
+            return True
+    return False
+
+
+def prev_node(nodes, kinds, i):
+    """i 바로 앞의 빈 줄 아닌 것."""
+    j = i - 1
+    while j >= 0 and kinds[j] == "empty":
+        j -= 1
+    return nodes[j] if j >= 0 else None
+
+
+def has_bogi_label(n):
+    """상자 안 어느 문단이 '<보기>' 머리이거나 '<보기>'라는 글을 담고 있는가."""
+    if BOGI_IN_RE.search(node_plain(n)):
+        return True
+    if n.kind == "table":
+        return any(BOGI_LABEL_RE.match(visible(c.get("text", ""))) for row in (n.rows or []) for c in row if isinstance(c, dict))
+    return any(BOGI_LABEL_RE.match(visible(x.text)) for x in tr_md.walk_nodes(n) if x.kind == "para")
+
+
+def option_forms(src, nodes):
+    """①~⑤를 쓰지 않는 선지: ('({n})' 또는 '{n})' 꼴 글자, 자동 번호 선지 문단들)."""
+    paras = [n for n in nodes if n.kind == "para" and visible(n.text)]
+    if sum(1 for n in paras if OPTION_RE.match(visible(n.text))) >= 3:
+        return "", set()
+    marks = Counter()
+    for n in paras:
+        m = ALT_OPTION_RE.match(visible(n.text))
+        if m and not ASK_RE.search(visible(n.text)):
+            marks["({n})" if m.group(1) else "{n})"] += 1
+    if marks and marks.most_common(1)[0][1] >= 4:
+        return marks.most_common(1)[0][0], set()
+    # 자동 번호: 발문 번호와 다른 번호(또는 수준)를 쓰는 문단이 다섯씩 이어지면 선지
+    def head(n):
+        ps = src.parashapes.get(src.el(n.ident).get("ParaShape"))
+        return (ps.get("Heading"), ps.get("Level")) if ps is not None else None
+    auto = [(n, head(n)) for n in paras if n.prefix == "⟦번호⟧"]
+    asks = {h for n, h in auto if ASK_RE.search(visible(n.text))}
+    rest = [n.ident for n, h in auto if h not in asks]
+    return "", set(rest) if asks and len(rest) >= 4 else set()
+
+
+CLEAN_COLOR, NO_SHADE = ("0", None), ("4294967295", None)
+
+
+def text_looks(src, ident):
+    """문단의 (문단 모양, 가장 많이 쓴 글자 모양, 첫 글자 모양, 글자 수)."""
+    e = src.el(ident)
+    size, first = Counter(), None
+    for t in e.findall("TEXT") if e is not None else []:
+        k = len("".join("".join(c.itertext()) for c in t.findall("CHAR")).strip())
+        if k:
+            size[t.get("CharShape")] += k
+            first = first or t.get("CharShape")
+    if not size:
+        first = src.look(ident)[1]
+    return (e.get("ParaShape") if e is not None else None, size.most_common(1)[0][0] if size else first, first, sum(size.values()))
+
+
+def is_clean(src, cs):
+    """견본에 덧칠한 흔적(글자 색·형광·밑줄·취소선)이 없는 글자 모양인가."""
+    c = src.charshapes.get(cs)
+    return c is not None and c.get("TextColor") in CLEAN_COLOR and c.get("ShadeColor") in NO_SHADE \
+        and c.find("UNDERLINE") is None and c.find("STRIKEOUT") is None
+
+
+def consistent(src, ids, by_length=False):
+    """같은 역할의 견본 문단 가운데 대표 모양인 것만 남긴다(색칠한 교정 흔적·한 줄만 다르게 만진 것을 빼려고)."""
+    looks = {x: text_looks(src, x) for x in ids if x}
+    if len(looks) < 2:
+        return list(looks)
+    def top(keys, names):
+        w = Counter()
+        for x in names:
+            w[keys(looks[x])] += (looks[x][3] or 1) if by_length else 1
+        return max(dict.fromkeys(keys(looks[x]) for x in names), key=lambda k: w[k])
+    names = list(looks)
+    ps = top(lambda v: v[0], names)
+    names = [x for x in names if looks[x][0] == ps]
+    names = [x for x in names if is_clean(src, looks[x][1])] or names
+    cs = top(lambda v: v[1], names)
+    names = [x for x in names if looks[x][1] == cs]
+    return [x for x in names if looks[x][2] == cs] or names
+
+
+def pick_samples(src, cfg, nodes, kinds, set_of, sets, blanks, big_boxes):
+    """역할마다 본보기로 쓸 문단을 고른다. 전체 모의고사처럼 세트가 여럿이면 독서 지문다운 세트만 본다."""
+    text_len = {n.ident: len(visible(n.text)) for n in nodes if n.kind == "para"}
+    long_p = [x for x in cfg["passage"] if text_len.get(x, 0) >= 80]
+    # 지문이 표·상자 안에 든 양식
+    if not long_p and big_boxes:
+        i, _ = max(big_boxes, key=lambda x: len(node_plain(nodes[x[0]])))
+        box = container_info(src, nodes[i])
+        if box and box["body"]:
+            cfg["passage_box"] = {k: v for k, v in box.items() if k != "body"}
+            cfg["passage"] = box["body"]
+            inner = [x for x in cfg["passage"] if TITLE_RE.match(src.p_text(src.el(x)))]
+            cfg["title"] = inner or cfg["title"]
+            cfg["passage"] = consistent(src, [x for x in cfg["passage"] if x not in inner], True)
+            cfg["picture"] = cfg["caption"] = None
+    elif not cfg["passage"] and blanks:      # 지문 자리가 빈 줄인 서식: 스타일 이름으로
+        names = {x: src.style_name(x) for x in blanks}
+        body = [x for x in blanks if re.search(r"^\s*(지문|본문)\s*$", names[x])] or [x for x in blanks if "반" not in names[x]] or blanks
+        cfg["passage"] = body[-1:]
+        cfg["after_passage"] = [x for x in blanks[blanks.index(body[-1]) + 1:]] or cfg["after_passage"]
+        cfg["gap_after_head"] = blanks[:blanks.index(body[0])]
+    if sets > 1 and long_p:
+        per = {}
+        for x in cfg["passage"]:
+            per.setdefault(set_of.get(x, 0), []).append(text_len.get(x, 0))
+        good = {s for s, v in per.items() if sum(1 for k in v if k >= 100) >= 3 and sum(k for k in v if k >= 100) >= 0.8 * sum(v)}
+        if good:
+            for role in ("passage", "title", "stem", "option"):
+                cfg[role] = [x for x in cfg[role] if set_of.get(x, 0) in good] or cfg[role]
+    cfg["passage"] = consistent(src, [x for x in cfg["passage"] if text_len.get(x, 99) >= 40] or cfg["passage"], True)
+    for role in ("title", "stem", "option"):
+        cfg[role] = consistent(src, cfg[role], role != "title")
+    if cfg["title"] and not all(kinds[i] == "title" for i, n in enumerate(nodes) if n.ident in cfg["title"]):
+        cfg["title"] = [x for x in cfg["title"] if TITLE_RE.match(src.p_text(src.el(x)))]
+
+
+def container_info(src, n):
+    """본문이 든 표·상자: 어느 칸이 본문이고 그 안 문단은 무엇인가."""
+    e = src.el(n.ident)
+    if e is None:
+        return None
+    best = max(container_lists(e), key=lambda x: sum(len(src.p_text(p)) for p in x[0].findall("P")), default=None)
+    if best is None:
+        return None
+    host = src.host_p(e)
+    pure = host is not None and not src.p_text(host)
+    return {"id": n.ident, "tag": e.tag, "inst": src.inst(n.ident), "cell": best[1], "keep": 0,
+            "host": src.label(host) if pure else None,
+            "body": [src.label(p) for p in best[0].findall("P") if src.p_text(p) and src.label(p)]}
+
+
 def analyze_bogi(src, bogi_nodes, warn):
     """<보기> 모양: 표·상자·글상자(container) 또는 문단 테두리 문단(para)."""
-    for n in bogi_nodes:
+    def nested(n):      # 안에 표·그림이 또 든 <보기>보다 글만 든 <보기>를 본보기로
+        e = src.el(n.ident)
+        return sum(1 for x in e.iter() if x is not e and x.find("SHAPEOBJECT") is not None) if e is not None else 99
+
+    def rank(n):        # 표·그림이 또 든 것 < 색·밑줄이 덧칠된 것 < 글만 깔끔한 것
+        box = container_info(src, n)
+        body = [x for x in (box or {}).get("body", []) if not BOGI_LABEL_RE.match(src.p_text(src.el(x)))]
+        return nested(n), not body, sum(1 for x in body if not is_clean(src, text_looks(src, x)[1])) * 2 > len(body)
+    boxes = [n for n in bogi_nodes if n.kind in ("div", "table")]
+    first = min(boxes, key=rank, default=None)
+    for n in ([first] if first is not None else []) + bogi_nodes:
         if n.kind in ("div", "table"):
             e = src.el(n.ident)
             if e is None:
@@ -456,8 +831,10 @@ def analyze_bogi(src, bogi_nodes, warn):
                 keep = 0
             host = src.host_p(e)
             pure = host is not None and not src.p_text(host)
-            return {"kind": "container", "id": n.ident, "tag": e.tag, "inst": src.inst(n.ident), "cell": addr,
-                    "keep": keep, "body_proto": src.label(ps[keep]) if ps else None,
+            before = bogi_nodes[bogi_nodes.index(n) - 1] if bogi_nodes.index(n) else None      # 머리 글이 상자 바깥 위에 있는 꼴
+            outside = before is not None and before.kind == "para" and BOGI_LABEL_RE.match(visible(before.text)) and not has_bogi_label(n)
+            return {"kind": "container", "label_para": {"id": before.ident, "raw": before.text} if outside else None, "id": n.ident, "tag": e.tag, "inst": src.inst(n.ident), "cell": addr,
+                    "keep": keep, "body_proto": src.label(next((p for p in ps[keep:] if src.p_text(p) and is_clean(src, text_looks(src, src.label(p))[1])), ps[keep])) if ps else None,
                     "host": src.label(host) if host is not None and pure else None,
                     "label_text": next((src.p_text(p) for p2, _ in lists for p in p2.findall("P")
                                         if BOGI_LABEL_RE.match(src.p_text(p))), "")}
@@ -470,20 +847,31 @@ def analyze_bogi(src, bogi_nodes, warn):
     return None
 
 
-def stem_style(nodes, kinds, first, end):
+def stem_style(nodes, kinds, first, end, only=None):
     """발문 앞머리: 자동 번호(⟦번호⟧ + 앞 빈칸) 또는 글자 번호('1. ' 꼴), 기호 글자 class, [3점] 꼴."""
     stems = [nodes[i] for i in range(first, end) if kinds[i] == "stem"]
+    stems = [n for n in stems if only and n.ident in only] or stems
     out = {"auto": False, "lead": "", "num": "{n}. ", "symbol": "", "points": ""}
     if not stems:
         return out
     s = stems[0]
     if s.prefix == "⟦번호⟧":
         out["auto"] = True
-        out["lead"] = re.match(r"^[ \t　]*", s.text).group(0)
+        out["lead"] = re.match(WS + "*", plain(s.text)).group(0)
     else:
         m = re.match(r"^((?:\[|\*\*|<b>)?\s*)(\d{1,2})(\s*[.．]\s*(?:\]\{\.c\d+\}|\*\*|</b>)?[ \t　]*)", s.text)
         if m:
             out["num"] = m.group(1) + "{n}" + m.group(3)
+            rest = s.text[m.end():]
+            out["num"] += re.match(WS + "*", plain(rest)).group(0)      # 번호 뒤 빈칸이 다른 글자 모양이어도 살린다
+            digits = m.group(2)
+        else:                                    # '문 1.', '01', '1)', '[1]', '1번' 꼴
+            m = re.match(r"^(\s*(?:(?:문제|문항|문|Q)\s*)?)(\d{1,3})(\s*(?:[.．)\]:]|번[.)]?)" + WS + "*)", plain(s.text))
+            digits = m.group(2) if m else ""
+            if m:
+                out["num"] = m.group(1) + "{n}" + m.group(3).replace("]", "\\]")
+        if len(digits) > 1 and digits[0] == "0":
+            out["width"] = len(digits)
     allraw = " ".join(nodes[i].text for i in range(first, end) if kinds[i] in ("stem", "option"))
     m = re.search(r"\[<\]\{\.(c\d+)\}", allraw)
     if m:
@@ -491,16 +879,18 @@ def stem_style(nodes, kinds, first, end):
     m = re.search(r"(\[\\\[)(\d)(점\\\]\]\{\.c\d+\})", allraw)
     if m:
         out["points"] = m.group(1) + "{p}" + m.group(3)
+    elif (m := re.search(r"(\[\\\[)\d(\]\{\.c\d+\}점\[\\\]\]\{\.c\d+\})", allraw)):      # '[3'·']'만 기호 글자, '점'은 발문 글자
+        out["points"] = m.group(1) + "{p}" + m.group(2)
     elif out["symbol"]:
         out["points"] = "[\\[{p}점\\]]{." + out["symbol"] + "}"
     return out
 
 
-def option_sep(nodes, kinds, first, end):
+def option_sep(nodes, kinds, first, end, only=None):
     seps = Counter()
     for i in range(first, end):
-        if kinds[i] == "option":
-            m = re.match(r"^\s*(?:\[)?[①-⑤](?:<b>)?([\t 　]+)", nodes[i].text)
+        if kinds[i] == "option" and (not only or nodes[i].ident in only):
+            m = re.match(r"^\s*(?:[①-⑤]|\([1-5]\)|[1-5]\))(" + WS + "+)", plain(nodes[i].text))
             if m:
                 seps[m.group(1)] += 1
     return seps.most_common(1)[0][0] if seps else " "
@@ -804,7 +1194,7 @@ def analyze_hs(project):
                 if cols >= 2:
                     cfg["tables"]["item"].setdefault(str(cols), n.ident)
             elif k == "box" and n.kind == "div" and n.label.startswith("상자"):
-                if not cfg["item"]["box"]:
+                if not cfg["item"]["box"] and not is_dark(src, n.ident):
                     ps = paras_in(n)
                     cfg["item"]["box"] = {"id": n.ident, "label": n.label, "para": ps[0].ident if ps else None}
             elif k in ("text", "list", "arrow"):
@@ -984,6 +1374,11 @@ def report(cfg):
     st = cfg.get("styles", {})
     sn = lambda role: f" — 스타일 '{st[role]}'" if st.get(role) else ""
     out = []
+    if cfg.get("guide"):
+        kinds = [w for k, w in (("single", "한 지문"), ("multi", "(가)·(나) 지문")) if k in cfg.get("variants", {})]
+        out.append(f"영역별 견본 모음: <{cfg['guide'].get('section', '독서')} 서식>의 {'·'.join(kinds)} 견본만 쓰고 다른 영역 견본은 지움")
+    if cfg.get("memos"):
+        out.append(f"메모 {cfg['memos']}개: " + ("표기 규칙으로 참고하고 " if cfg.get("guide") else "") + "결과 파일에서는 모두 지움")
     if cfg.get("set_head"):
         out.append(f"세트머리: '{visible(cfg['set_head']['raw'])[:40]}'{sn('set_head')}")
     else:
@@ -994,6 +1389,8 @@ def report(cfg):
                                           (" · (가)·(나) 제목: 스타일 '" + cfg['style_fallback']['title']['name'] + "'로" if "title" in cfg.get("style_fallback", {}) else " · (가)·(나) 제목: 견본 없음(지문 모양으로)")))
     if cfg.get("after_passage"):
         out.append(f"지문 아래 빈 줄 {len(cfg['after_passage'])}줄{sn('after_passage')}")
+    if cfg.get("passage_box"):
+        out.append("지문 상자: 양식처럼 지문을 " + ("표" if cfg["passage_box"].get("tag") == "TABLE" else "상자") + " 안에 넣음")
     st_ = cfg.get("stem_style", {})
     out.append(f"발문{sn('stem')} · 번호 {'자동' if st_.get('auto') else '글자로 ' + st_.get('num', '').replace('{n}', 'n')}")
     out.append(f"선지{sn('option')} · ① 뒤 {'탭' if cfg.get('option_sep') == chr(9) else '빈칸'}")
@@ -1005,7 +1402,7 @@ def report(cfg):
         out.append(f"<보기>: 문단 테두리 모양(머리 '{visible(b.get('label_raw', ''))}'){sn('bogi')}")
     else:
         fb = cfg.get("style_fallback", {})
-        out.append("<보기>: 견본 없음" + (f" → 스타일 '{fb['bogi']['name']}'로" if "bogi" in fb else " → 지문 모양 문단으로"))
+        out.append("<보기>: 견본 없음 → 기본 <보기> 상자를 만들어 넣음" + (f"(본문 스타일 '{fb['bogi']['name']}')" if "bogi" in fb else ""))
     out.append(f"문항 사이 빈 줄: 양식 {cfg.get('item_gap_default', 2)}줄{sn('item_gap')}")
     if cfg.get("picture"):
         out.append("그림: 양식 지문의 그림 놓임·너비를 따름" + (" · 그림 설명 문단 있음" if cfg.get("caption") else ""))
