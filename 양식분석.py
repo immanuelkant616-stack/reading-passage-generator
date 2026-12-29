@@ -43,8 +43,9 @@ import tr_md  # noqa: E402
 
 TEMPLATES = HERE / "양식"
 USER_TEMPLATES = TEMPLATES / "사용자"
+BUILTIN = "OMEGA_독서"
 CONFIG = "양식설정.json"
-CONFIG_VERSION = 7
+CONFIG_VERSION = 8
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
 
 # ---------------------------------------------------------------- 등록 (한글 → TR 프로젝트)
@@ -280,7 +281,7 @@ def container_lists(element):
 # ── 영역별 견본 모음(서식 파일) ──
 SECTION_RE = re.compile(r"^\s*[<〈《【\[]\s*([^<>〈〉《》【】\[\]]{1,24}?)\s*(?:서식|양식|견본)\s*[>〉》】\]]\s*$")
 VARIANT_KEYS = ("set_head", "gap_after_head", "title", "passage", "group_gap", "after_passage", "stem", "option",
-                "item_gap", "item_gap_default", "picture", "caption", "bogi", "stem_style", "option_sep", "styles",
+                "item_gap", "item_gap_default", "picture", "caption", "bogi", "data_box", "stem_style", "option_sep", "styles",
                 "style_fallback", "role_style", "mark_colon")
 
 
@@ -350,6 +351,9 @@ def analyze(project):
     return base
 
 
+NOTE_STYLE_RE = re.compile(r"검토|의견|코멘트|교정")      # 검토본에 끼워 적은 의견 문단(문제지 글이 아님)
+
+
 def analyze_window(project, window=None):
     """window = 견본으로 쓸 세트의 (처음, 끝) 순번. None이면 문제 영역 전체."""
     project = Path(project)
@@ -365,6 +369,8 @@ def analyze_window(project, window=None):
     def kind(n):
         if n.kind == "para":
             p = visible(n.text)
+            if p and NOTE_STYLE_RE.search(src.style_name(n.ident) or ""):
+                return "note"
             if not p:
                 return "pic" if PIC_TOKEN.search(n.text or "") else ("empty" if not OBJ_TOKEN.search(n.text or "") else "obj")
             if SET_HEAD_RE.match(p) or (SET_HEAD_WORDS.search(p) and len(p) < 90 and not n.prefix):
@@ -422,6 +428,7 @@ def analyze_window(project, window=None):
 
     # 세트마다 상태 기계로 역할을 나눈다
     set_no, state, pending_empty, first_passage_seen = 0, "head", [], False
+    data_nodes = []
     bogi_nodes, item_gaps_by_q, blanks, set_of, big_boxes = [], [], [], {}, []
     for i in range(first, end):
         n, k = nodes[i], kinds[i]
@@ -505,6 +512,7 @@ def analyze_window(project, window=None):
                     bogi_nodes.append(n)
                 else:
                     cfg["removed"].append(i)
+                    data_nodes.append(n)
             elif k == "bogi_label":
                 bogi_nodes.append(n)
             elif k == "text":
@@ -526,6 +534,7 @@ def analyze_window(project, window=None):
 
     # <보기>
     cfg["bogi"] = analyze_bogi(src, bogi_nodes, warn)
+    cfg["data_box"] = analyze_data_box(src, data_nodes)
     # [A] 괄호 개체
     if cfg["bracket"]:
         e = src.el(cfg["bracket"]["id"])
@@ -760,7 +769,7 @@ def pick_samples(src, cfg, nodes, kinds, set_of, sets, blanks, big_boxes):
         body = [x for x in blanks if re.search(r"^\s*(지문|본문)\s*$", names[x])] or [x for x in blanks if "반" not in names[x]] or blanks
         cfg["passage"] = body[-1:]
         cfg["after_passage"] = [x for x in blanks[blanks.index(body[-1]) + 1:]] or cfg["after_passage"]
-        cfg["gap_after_head"] = blanks[:blanks.index(body[0])]
+        cfg["gap_after_head"] = blanks[:blanks.index(body[0])] + (body[:1] if len(body) > 1 else [])      # 지문 상자 맨 위의 빈 줄
     if sets > 1 and long_p:
         per = {}
         for x in cfg["passage"]:
@@ -769,7 +778,8 @@ def pick_samples(src, cfg, nodes, kinds, set_of, sets, blanks, big_boxes):
         if good:
             for role in ("passage", "title", "stem", "option"):
                 cfg[role] = [x for x in cfg[role] if set_of.get(x, 0) in good] or cfg[role]
-    cfg["passage"] = consistent(src, [x for x in cfg["passage"] if text_len.get(x, 99) >= 40] or cfg["passage"], True)
+    named = [x for x in cfg["passage"] if re.fullmatch(r"\s*(지문|본문)\s*", src.style_name(x) or "") and text_len.get(x, 0) >= 40]
+    cfg["passage"] = consistent(src, named or [x for x in cfg["passage"] if text_len.get(x, 99) >= 40] or cfg["passage"], True)
     for role in ("title", "stem", "option"):
         cfg[role] = consistent(src, cfg[role], role != "title")
     if cfg["title"] and not all(kinds[i] == "title" for i, n in enumerate(nodes) if n.ident in cfg["title"]):
@@ -789,6 +799,23 @@ def container_info(src, n):
     return {"id": n.ident, "tag": e.tag, "inst": src.inst(n.ident), "cell": best[1], "keep": 0,
             "host": src.label(host) if pure else None,
             "body": [src.label(p) for p in best[0].findall("P") if src.p_text(p) and src.label(p)]}
+
+
+def analyze_data_box(src, nodes):
+    """<보기> 머리 없는 자료 상자('다음의 ㄱ~ㄹ …')의 견본: 안에 다른 표·그림이 없고 글이 한 칸에만 든 표."""
+    found = []
+    for n in nodes:
+        e = src.el(n.ident)
+        if n.kind != "table" or e is None or e.tag != "TABLE" or is_dark(src, n.ident):
+            continue
+        if any(x is not e and x.find("SHAPEOBJECT") is not None for x in e.iter()):
+            continue
+        lists = [(pl, addr) for pl, addr in container_lists(e) if any(src.p_text(p) for p in pl.findall("P"))]
+        if len(lists) != 1 or sum(len(src.p_text(p)) for p in lists[0][0].findall("P")) < 20:
+            continue
+        listed = any(re.match(r"^\s*ㄱ\s*[.)]", src.p_text(p)) for p in lists[0][0].findall("P"))
+        found.append((not listed, {"id": n.ident, "tag": e.tag, "cell": list(lists[0][1])}))
+    return min(found, key=lambda x: x[0])[1] if found else None
 
 
 def analyze_bogi(src, bogi_nodes, warn):
@@ -914,7 +941,7 @@ def style_fallback(src, cfg):
 
 
 # ---------------------------------------------------------------- 해설지 양식 분석
-# 해설지 구성의 예로 표로 된 세트 머리·지문 해설 틀·문단별 핵심 표,
+# 해설지는 회사마다 모양이 크게 다르다: 표로 된 세트 머리·지문 해설 틀·문단별 핵심 표(OMEGA 독서 해설지),
 # 문단으로만 된 '[지문 해설]·[정답] ③·[출제 의도] …·[정답 해설]·[오답 해설]·①…'(모의고사 전체 해설지),
 # 한 문단에 '[정답풀이] …', '[오답풀이] ① … ② …'를 이어 쓰는 꼴 등. 견본 세트에서 역할마다 첫 문단(개체)을 찾아 둔다.
 def flex(phrase):
@@ -939,6 +966,7 @@ PARA_HEAD_RE = re.compile(r"^\s*\d[\d·‧ㆍ,\s~∼\-–]*문단(?=\s|$|[|｜:�
 GROUP_RE = re.compile(r"^\s*\(\s*[가-하]\s*\)\s+\S")
 LIST_RE = re.compile(r"^\s*[-•·▪◦]\s")
 CLOSERS = "]】|)>〕"
+HS_BUILTIN = "해설지"
 USER_HS = TEMPLATES / "사용자_해설지"
 
 
@@ -1317,27 +1345,28 @@ def report_hs(cfg):
 
 
 # ---------------------------------------------------------------- 양식 목록·설정 읽기
-def user_dir(kind):
-    return USER_HS if kind == "hs" else USER_TEMPLATES
+def kind_dirs(kind):
+    """(기본 양식 이름, 기본 양식 폴더, 넣은 양식 폴더)"""
+    if kind == "hs":
+        return HS_BUILTIN, TEMPLATES / HS_BUILTIN, USER_HS
+    return BUILTIN, TEMPLATES / BUILTIN, USER_TEMPLATES
 
 
 def kind_of(project):
     project = Path(project).resolve()
-    if project.parent == USER_HS.resolve():
+    if project.parent == USER_HS.resolve() or project == (TEMPLATES / HS_BUILTIN).resolve():
         return "hs"
     return "q"
 
 
 def template_path(name, kind="q"):
-    """등록된 사용자 양식만 허용한다. 업로드 임시 폴더는 제외한다."""
-    if not name or name.startswith("_") or safe_name(name) != name:
+    """양식 이름 → 폴더. 문제지: 양식\\OMEGA_독서·양식\\사용자\\<이름>, 해설지: 양식\\해설지·양식\\사용자_해설지\\<이름>."""
+    if not name or re.search(r'[\\/:*?"<>|]', name) or name in (".", ".."):
         return None
-    root = user_dir(kind)
-    d = root / name
-    if d.resolve().parent != root.resolve():
-        return None
-    if all((d / tr_core.LOCAL / f).is_file() for f in ("source.xml", "manuscript.md")):
-        return d
+    builtin, bdir, udir = kind_dirs(kind)
+    for d in ([bdir] if name == builtin else []) + [udir / name]:
+        if (d / tr_core.LOCAL / "source.xml").is_file() and (d / tr_core.LOCAL / "manuscript.md").is_file():
+            return d
     return None
 
 
@@ -1403,12 +1432,14 @@ def report(cfg):
     else:
         fb = cfg.get("style_fallback", {})
         out.append("<보기>: 견본 없음 → 기본 <보기> 상자를 만들어 넣음" + (f"(본문 스타일 '{fb['bogi']['name']}')" if "bogi" in fb else ""))
+    out.append("자료(ㄱ~ㄹ·활동지 등): <보기> 머리 없는 상자에 넣음 — " + (
+        "양식의 자료 상자 모양" if cfg.get("data_box") else ("양식 <보기> 표의 선·너비" if b and b["kind"] == "container" and b.get("tag") == "TABLE" else "평가원 문제지 모양")))
     out.append(f"문항 사이 빈 줄: 양식 {cfg.get('item_gap_default', 2)}줄{sn('item_gap')}")
     if cfg.get("picture"):
         out.append("그림: 양식 지문의 그림 놓임·너비를 따름" + (" · 그림 설명 문단 있음" if cfg.get("caption") else ""))
     else:
         out.append("그림: 견본 없음 → 단 너비의 80%로 가운데에")
-    out.append("[A] 괄호: " + ("양식의 괄호 표를 복제" if cfg.get("bracket") else "기본 괄호(2열 3행 표)로"))
+    out.append("[A] 괄호: " + ("양식의 괄호 표를 따름(줄글은 왼쪽, 대화는 오른쪽)" if cfg.get("bracket") else "기본 괄호(2열 3행 표)로"))
     if cfg.get("cover", {}).get("text"):
         out.append(f"표지 문구: '{cfg['cover']['text'][:40]}'")
     if cfg.get("removed"):
@@ -1418,10 +1449,11 @@ def report(cfg):
 
 def list_templates(kind="q"):
     out = []
-    for d in sorted(user_dir(kind).glob("*")):
-        if not d.is_dir() or template_path(d.name, kind) is None:
+    builtin, bdir, udir = kind_dirs(kind)
+    for d in [bdir] + sorted(p for p in udir.glob("*") if p.is_dir() and not p.name.startswith("_")):
+        if not (d / tr_core.LOCAL / "source.xml").is_file():
             continue
-        item = {"name": d.name, "report": [], "source": "", "cover": "", "error": "", "kind": kind}
+        item = {"name": d.name, "builtin": d == bdir, "report": [], "source": "", "cover": "", "error": "", "kind": kind}
         try:
             cfg = load_config(d, kind)
             item.update(report=cfg.get("report") or [], source=cfg.get("source", ""),
@@ -1437,9 +1469,9 @@ def add_template(source, name, state_path=None, source_name="", kind="q"):
     STATE["path"] = Path(state_path) if state_path else None
     source = Path(source)
     name = safe_name(name or source.stem)
-    udir = user_dir(kind)
-    if name.startswith("_"):
-        name = safe_name(name.lstrip("_"))
+    builtin, _, udir = kind_dirs(kind)
+    if name == builtin or name.startswith("_"):
+        name += " (사용자)"
     dest = udir / name
     status("running", "한글로 양식 파일을 읽는 중 (한글이 잠시 실행됩니다)", name=name)
     cfg = export_template(source, dest, source_name, kind)
@@ -1453,7 +1485,7 @@ def add_template(source, name, state_path=None, source_name="", kind="q"):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="한글 문제지·해설지 양식 등록 및 분석")
+    ap = argparse.ArgumentParser(description="한글 문제지 양식 등록·분석")
     ap.add_argument("--add", help="양식으로 쓸 한글 파일")
     ap.add_argument("--name", default="", help="양식 이름")
     ap.add_argument("--state", default="", help="진행 상태를 쓸 json")

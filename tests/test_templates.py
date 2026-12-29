@@ -41,9 +41,12 @@ class TemplateTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.src = self.root / "등록.hwp"
         self.src.write_bytes(b'test')
-        users = patch.multiple(templates, USER_TEMPLATES=self.root / 'q', USER_HS=self.root / 'hs')
+        users = patch.multiple(templates, USER_TEMPLATES=self.root / 'q', USER_HS=self.root / 'hs', TEMPLATES=self.root / '기본 없음')
         users.start()
         self.addCleanup(users.stop)
+        same = patch.object(fx, 'load_tpl_module', lambda: templates)
+        same.start()
+        self.addCleanup(same.stop)
 
     def register(self, kind, lines):
         with patch.object(tr_core, 'hancom', side_effect=convert(lines)):
@@ -79,7 +82,7 @@ class TemplateTests(unittest.TestCase):
             self.assertEqual(templates.list_templates(kind), [])
             for name in ('', '해설지', '../해설지', '_올림', '..'):
                 self.assertIsNone(templates.template_path(name, kind))
-            with self.assertRaisesRegex(RuntimeError, '--template'):
+            with self.assertRaisesRegex(RuntimeError, '양식이 없습니다'):
                 fx.template_dir('', kind)
 
     def test_failed_replacement_preserves_existing_template(self):
@@ -99,7 +102,7 @@ class TemplateTests(unittest.TestCase):
                 if kind == 'q':
                     data = fx.parse_md('[지문]\n새 원고\n[문항]\n1. 새 발문은?\n① 가\n② 나\n③ 다\n④ 라\n⑤ 마')
                     with patch.dict(fx.TPL, cfg=cfg, src=tr_core.Document.read(project / '.tr/source.xml', project)):
-                        edited, _, _ = fx.build_generic(data, original, cfg, 7, '', 1, self.root)
+                        edited, *_ = fx.build_generic(data, original, cfg, 7, '', 1, self.root)
                 else:
                     data = hs.parse_hs('【분야】 과학\n【지문 해설】\n새 원고\n【문항 1】 정답 ①\n【정답 해설】\n① 새 답', self.fail)
                     edited = hs.build_hs_generic(fx, data, original, cfg, 7, '', lambda _: None)

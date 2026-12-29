@@ -12,7 +12,7 @@
   <img class="logo" src="icon.png" alt="">
   <div class="title">
     <h1>독서 지문 제작기</h1>
-    <p>평가원 독서(인문) · 구조 설계 ⇄ 구조 검토 → 지문 집필 ⇄ 검토 → 문항 제작 → 블라인드 풀이 → 문항 검토 → 최종 검토 → 해설 작성 ⇄ 해설 검토</p>
+    <p>평가원 독서 · 구조 설계 ⇄ 구조 검토 → 지문 집필 ⇄ 검토 → 문항 제작 → 블라인드 풀이 → 문항 검토 → 최종 검토 → 해설 작성 ⇄ 해설 검토</p>
   </div>
   <div class="grow"></div>
   <label class="jobpick" title="지난 작업을 골라 다시 볼 수 있습니다">
@@ -77,6 +77,15 @@
       <p class="hint">문항까지 넣어도 됩니다 — 구조 설계·지문 집필에는 지문만 쓰고, 문항은 문항 제작부터 참고합니다. 비워 두면 일반 기출 수준으로 씁니다.</p>
     </div>
     <div class="card options">
+      <div class="area-row" id="areaRow">
+          <span id="areaLbl">영역</span>
+          <div class="seg area-seg" id="optArea" role="group" aria-labelledby="areaLbl">
+            <button type="button" data-v="인문" aria-pressed="false" title="철학·사상·역사·예술 — 대립 축, 논증 위계, 주장 귀속을 중심으로 만들고 검토합니다">인문</button>
+            <button type="button" data-v="사회" aria-pressed="false" title="법·경제·정책·미디어·사회학 — 요건·예외·효과, 인과와 찬반, 갑·을 사례 대입을 중심으로 만들고 검토합니다">사회</button>
+            <button type="button" data-v="과학" aria-pressed="false" title="물리·화학·생명·공학·컴퓨터 — 작동 단계, 변수 관계, 수치 대입 검산을 중심으로 만들고 검토합니다">과학·기술</button>
+          </div>
+          <button type="button" class="btn btn-sm btn-guide" id="btnAreaGuide" title="고른 영역의 담당자별 지침을 보고 고칩니다. 영역마다 담당자 지침이 한 벌씩 따로 있습니다">✎ 영역 지침</button>
+      </div>
       <label class="field wide"><span>지문 유형</span>
         <select id="optType">
           <option value="0">자동 (소재에 적힌 대로)</option>
@@ -84,18 +93,15 @@
           <option value="2">단일 다관점 비교형 — 3~4문항</option>
         </select></label>
       <label class="field"><span>AI 엔진</span>
-        <select id="optProvider" title="Claude CLI 또는 Gemini(Antigravity CLI, Google 구독 계정) 중 사용할 엔진을 선택합니다.">
-          <option value="claude">Claude</option>
-          <option value="gemini">Gemini (Antigravity)</option>
+        <select id="optProvider" title="Gemini는 Google Antigravity(agy)의 한도를, Claude는 Claude 앱의 토큰(Claude Code)을 씁니다. 저절로 서로 넘어가지 않으니 필요할 때 여기서 바꾸세요. 작업마다 따로 저장되며, 진행 중에 바꾸면 다음 단계부터(한도 대기 중이면 바로) 적용됩니다.">
+          <option value="gemini">Gemini</option>
+          <option value="cc">Claude</option>
         </select></label>
       <label class="field"><span>모델</span>
         <select id="optModel">
           <option value="">기본 모델</option>
-          <option value="opus">opus</option>
-          <option value="sonnet">sonnet 5.6</option>
-          <option value="haiku">haiku (시험용)</option>
         </select></label>
-      <label class="field"><span>노력</span>
+      <label class="field" id="fldEffort" hidden><span>노력</span>
         <select id="optEffort" title="에이전트가 얼마나 깊이 생각할지입니다. 낮을수록 빠르고 사용량이 적고, 높을수록 꼼꼼하지만 사용량이 많습니다.">
           <option value="">기본</option>
           <option value="low">낮음 (low)</option>
@@ -119,6 +125,7 @@
           <option value="15">15</option>
           <option value="20">20</option>
         </select></label>
+      <p class="eng-note" id="engNote" hidden></p>
     </div>
     <div class="actions">
       <button id="btnStart" class="btn btn-big btn-start"><span class="ico">▶</span>시작</button>
@@ -179,31 +186,31 @@
         <div class="doc-body" id="bodySd"></div>
       </div>
       <div class="pane doc" id="panePw">
-        <div class="pane-bar"><span class="pb-k">지침</span><span class="pb-file" data-meta="pw">집필자.md</span><div class="grow"></div>
+        <div class="pane-bar"><span class="pb-k" data-gk>지침</span><span class="pb-file" data-meta="pw">집필자.md</span><div class="grow"></div>
           <button class="btn btn-sm btn-line" data-guide="sr" title="지문 제작자가 집필 전에 샘플 구조를 분석하고, 구조 설계를 수용·거부하는 기준">구조 검토 지침</button>
           <button class="btn btn-sm btn-guide" data-guide="pw">✎ 지문 제작 지침 수정</button></div>
         <div class="doc-body" id="bodyPw"></div>
       </div>
       <div class="pane doc" id="panePr">
-        <div class="pane-bar"><span class="pb-k">지침</span><span class="pb-file" data-meta="pr">검토자.md</span><div class="grow"></div>
+        <div class="pane-bar"><span class="pb-k" data-gk>지침</span><span class="pb-file" data-meta="pr">검토자.md</span><div class="grow"></div>
           <button class="btn btn-sm btn-line" data-guide="px" title="문장검토자.md — 지문 검토와 동시에 도는 문장 검토(오타·맞춤법·비문·중의)의 기준">문장 검토 지침</button>
           <button class="btn btn-sm btn-guide" data-guide="pr">✎ 지문 검토 지침 수정</button></div>
         <div class="doc-body" id="bodyPr"></div>
       </div>
       <div class="pane doc" id="paneIw">
-        <div class="pane-bar"><span class="pb-k">지침</span><span class="pb-file" data-meta="iw">문항제작자.md</span><div class="grow"></div>
+        <div class="pane-bar"><span class="pb-k" data-gk>지침</span><span class="pb-file" data-meta="iw">문항제작자.md</span><div class="grow"></div>
           <button class="btn btn-sm btn-guide" data-guide="iw">✎ 문항 제작 지침 수정</button></div>
         <div class="doc-body" id="bodyIw"></div>
       </div>
       <div class="pane doc" id="paneIr">
-        <div class="pane-bar"><span class="pb-k">지침</span><span class="pb-file" data-meta="ir">문항검토자.md</span><div class="grow"></div>
+        <div class="pane-bar"><span class="pb-k" data-gk>지침</span><span class="pb-file" data-meta="ir">문항검토자.md</span><div class="grow"></div>
           <button class="btn btn-sm btn-line" data-guide="solve" title="문항검토 전에 정답·해설 없이 푸는 풀이자의 지침">블라인드 풀이 지침</button>
           <button class="btn btn-sm btn-line" data-guide="px" title="문장검토자.md — 문항 검토와 동시에 도는 문장 검토(발문·선지·<보기>)의 기준">문장 검토 지침</button>
           <button class="btn btn-sm btn-guide" data-guide="ir">✎ 문항 검토 지침 수정</button></div>
         <div class="doc-body" id="bodyIr"></div>
       </div>
       <div class="pane doc" id="paneFr">
-        <div class="pane-bar"><span class="pb-k">지침</span><span class="pb-file" data-meta="fr">최종검토자.md</span><div class="grow"></div>
+        <div class="pane-bar"><span class="pb-k" data-gk>지침</span><span class="pb-file" data-meta="fr">최종검토자.md</span><div class="grow"></div>
           <button class="btn btn-sm btn-guide" data-guide="fr">✎ 최종 검토 지침 수정</button></div>
         <div class="doc-body" id="bodyFr"></div>
       </div>
@@ -222,15 +229,14 @@
       <div class="pane log" id="paneLog"><pre id="logText"></pre></div>
     </div>
   </section>
-  <!-- 형식 검토: 오른쪽에 펼치고 닫는 창. [형식 검토]를 누르면 지금 '지문·문항'의 글을 문장 단위로 검토(Claude Sonnet·낮음 고정) -->
+  <!-- 빠른 검토: 오른쪽에 펼치고 닫는 창. 외부 AI(고른 엔진의 가벼운 모델)나 로컬 AI(이 PC의 Gemma + 규칙 검사)로 지금 '지문·문항'의 글을 검토 -->
   <aside class="fx-dock" id="fxDock">
-    <button class="fx-tab" id="fxTab" title="형식 검토 창을 펼칩니다 — 오타·맞춤법·띄어쓰기·비문·어색한 표현·중의적 표현"><span class="fx-tab-ic">‹</span><span class="fx-tab-t">형식 검토</span><i class="fx-tab-dot" id="fxDot" hidden></i></button>
+    <button class="fx-tab" id="fxTab" title="빠른 검토 창을 펼칩니다"><span class="fx-tab-ic">‹</span><span class="fx-tab-t">빠른 검토</span><i class="fx-tab-dot" id="fxDot" hidden></i></button>
     <section class="fx-panel" id="fxPanel">
       <div class="fx-head">
-        <div><b>형식 검토</b><small>오타·맞춤법·띄어쓰기·비문·어색한 표현·중의 · AI(Claude Sonnet 낮음) 또는 내장 검사(토큰 0)</small></div>
+        <b>빠른 검토</b>
         <div class="grow"></div>
-        <button class="btn btn-xs btn-ghost" data-guide="px" title="문장검토자.md — 형식 검토의 기준">지침</button>
-        <button class="btn btn-xs btn-ghost fx-close" id="fxClose" title="창을 닫습니다">›</button>
+        <button class="btn btn-xs btn-ghost fx-close" id="fxClose" title="창을 닫습니다" aria-label="빠른 검토 창 닫기">›</button>
       </div>
       <div class="fx-body" id="fxBody"></div>
     </section>
@@ -245,6 +251,16 @@
       <div><h3 id="gmTitle">지침</h3><p id="gmSub"></p></div>
       <div class="grow"></div>
       <span class="gm-dirty" id="gmDirty" hidden>저장 안 됨</span>
+    </div>
+    <div class="gm-pick" id="gmPick" hidden>
+      <div class="seg" id="gmArea" role="group" aria-label="지침의 영역">
+        <button type="button" data-v="인문">인문</button>
+        <button type="button" data-v="사회">사회</button>
+        <button type="button" data-v="과학">과학·기술</button>
+        <button type="button" data-v="" title="영역을 고르지 않은 옛 작업이 쓰는 지침">공통</button>
+      </div>
+      <select id="gmRole" aria-label="담당자"></select>
+      <span class="gm-note" id="gmNote"></span>
     </div>
     <textarea id="gmText" spellcheck="false"></textarea>
     <div class="gm-foot">
@@ -262,8 +278,8 @@
       <div><h3 id="edTitle">직접 수정</h3><p id="edSub"></p></div>
       <div class="grow"></div>
       <span class="gm-dirty" id="edDirty" hidden>저장 안 됨</span>
-      <button class="btn btn-sm btn-line" id="edPxBtn" title="지금 편집 칸의 지문·문항을 형식 검토합니다(오타·맞춤법·비문·중의, Claude Sonnet·낮음). 결과의 [적용]을 누르면 칸에 바로 고쳐 넣습니다.">형식 검토</button>
-      <button class="btn btn-sm btn-line" id="edPxLocal" title="이 PC 안에서 바로 검사합니다(토큰·인터넷을 쓰지 않음, 1~3초) — 자주 틀리는 표기·띄어쓰기·문장 부호·호응/중의 신호. 결과의 [적용]으로 칸에 바로 고쳐 넣습니다.">내장 검사</button>
+      <button class="btn btn-sm btn-line" id="edPxBtn" title="지금 편집 칸의 지문·문항을 외부 AI(고른 엔진의 가벼운 모델)로 빠르게 검토합니다. 결과의 [반영]을 누르면 칸에 바로 고쳐 넣습니다.">외부 AI 검토</button>
+      <button class="btn btn-sm btn-line" id="edPxLocal" title="지금 편집 칸의 지문·문항을 이 PC 안의 로컬 AI로 검토합니다(토큰·인터넷을 쓰지 않음, 1분 안팎). 결과의 [반영]으로 칸에 바로 고쳐 넣습니다.">로컬 AI 검토</button>
       <button class="btn btn-sm btn-ghost" id="edNara" title="바른한글(나라 맞춤법 검사기) 사이트를 열고, 지금 칸의 글을 1,000자씩 나눠 복사해 줍니다">바른한글 ↗</button>
       <button class="btn btn-sm btn-line" id="edSymBtn" title="원문자·가운뎃점·한글 양식 표지를 클릭해서 넣습니다">자주 쓰는 기호 ▾</button>
       <button class="btn btn-sm btn-line" id="edFbBtn" hidden title="검토 의견을 옆에 띄워 놓고 고칩니다">피드백 보기</button>
@@ -349,7 +365,7 @@
       </div>
       <div class="field" id="exTplF"><span>양식</span>
         <div class="ex-tplrow">
-          <select id="exTplSel" aria-label="등록한 한글 양식"></select>
+          <select id="exTplSel" title="문제지를 넣을 한글 양식"></select>
           <button class="btn btn-sm btn-line" id="exTplAdd" title="가지고 있는 한글 문제지·해설지(.hwp/.hwpx)를 지금 고른 종류의 양식으로 넣습니다. 문제지는 지문·발문·선지·&lt;보기&gt;·지문 아래 빈 줄·[A] 괄호·그림, 해설지는 세트 머리·지문 해설·문단별 핵심·정답·출제 의도·정답/오답 해설·표·상자·정답표 모양과 한글 스타일을 그대로 따릅니다.">＋ 한글 파일로 양식 추가</button>
           <button class="btn btn-sm btn-ghost" id="exTplDel" title="넣은 양식을 이 프로그램에서 지웁니다(원래 한글 파일은 그대로)" hidden>지우기</button>
           <input type="file" id="exTplFile" accept=".hwp,.hwpx" hidden>
@@ -362,8 +378,8 @@
         <label class="field"><span>첫 문항 번호</span><input id="exStart" type="number" min="1" max="99" value="1"></label>
         <label class="field" id="exGapF" title="비우면 양식의 빈 줄 수를 따릅니다"><span>문항 사이 빈 줄</span><input id="exGap" type="number" min="0" max="12" value="2"></label>
       </div>
-      <p class="hint" id="exHintH" hidden>문항 해설이 하나 이상 있는 한글 해설지를 추가하세요. 소제목·정답 줄·선지 해설·표·상자 모양을 따라 새 파일을 만듭니다. 【참고 의견】은 넣지 않습니다. 결과는 작업 폴더의 ‘파일추출’에 저장됩니다.</p>
-      <p class="hint" id="exHintQ">세트 머리 [n~m]과 문항 번호는 문항 수와 첫 번호에 맞춰 자동으로 매겨집니다. 지문에 [A] 구간이 있으면 줄 위치를 재서 대괄호를 맞추느라 한글이 서너 번 실행됩니다(10초 안팎).<br>지문과 문항이 한 세트 이상 있는 한글 문제지를 [＋ 한글 파일로 양식 추가]로 넣어 쓸 수 있습니다. 그 파일의 지문·지문 아래 빈 줄·발문·선지·&lt;보기&gt;·[A] 괄호·그림 모양과 한글 스타일을 그대로 따릅니다. 지문이나 &lt;보기&gt;에 <code>![설명](그림.png)</code> 한 줄을 쓰고 그림 파일(PNG·JPG)을 작업 폴더의 ‘그림’ 폴더에 두면 그림도 넣습니다. 결과는 작업 폴더의 ‘파일추출’ 폴더에 새 파일로 저장됩니다(이전 파일은 덮어쓰지 않음).</p>
+      <p class="hint" id="exHintH" hidden>세트 머리 [n~m]과 문항 번호는 첫 번호에 맞춰 자동으로 매겨집니다. [＋ 한글 파일로 양식 추가]로 해설지(문항 해설이 하나 이상 든 것, 모의고사 전체 해설지도 됨)를 넣으면 그 파일의 소제목·정답 줄·선지 해설·표·상자 모양과 스타일대로 채웁니다(양식에 없는 부분은 같은 모양으로 만들어 넣고 알려 줌). 【참고 의견】은 넣지 않습니다. 결과는 작업 폴더의 ‘파일추출’ 폴더에 새 파일로 저장됩니다(이전 파일은 덮어쓰지 않음).</p>
+      <p class="hint" id="exHintQ">세트 머리 [n~m]과 문항 번호는 문항 수와 첫 번호에 맞춰 자동으로 매겨집니다. 지문에 [A] 구간이 있으면 줄 위치를 재서 대괄호를 맞추느라 한글이 서너 번 실행됩니다(10초 안팎).<br>지문과 문항이 한 세트 이상 든 한글 문제지를 [＋ 한글 파일로 양식 추가]로 넣어 쓸 수 있습니다. 그 파일의 지문·지문 아래 빈 줄·발문·선지·&lt;보기&gt;·[A] 괄호·그림 모양과 한글 스타일을 그대로 따릅니다. 지문이나 &lt;보기&gt;에 <code>![설명](그림.png)</code> 한 줄을 쓰고 그림 파일(PNG·JPG)을 작업 폴더의 ‘그림’ 폴더에 두면 그림도 넣습니다. 결과는 작업 폴더의 ‘파일추출’ 폴더에 새 파일로 저장됩니다(이전 파일은 덮어쓰지 않음).</p>
     </div>
     <div class="ex-status" id="exStatus" hidden></div>
     <div class="modal-btns">
@@ -397,6 +413,9 @@
   </div>
 </div>
 <script src="review.js"></script>
+<script src="hs.js"></script>
+<script src="apply.js"></script>
+<script src="cards.js"></script>
 <script src="chat.js"></script>
 <script src="app.js"></script>
 <script src="attach.js"></script>

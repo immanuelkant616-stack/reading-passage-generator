@@ -39,7 +39,8 @@ function rvEsc(s) { return esc(s).replace(/\[(\/?[A-Z])\]/g, '<b class="mk">[$1]
 function rvModel(passage, items, main) {
   const M = { text: '', blocks: [] };
   const add = (type, raw, extra) => {
-    raw = String(raw); let t = ''; const u = []; let last = 0, m;
+    // 네모 ▣<구절>은 ㉠<…> 안에도 올 수 있어 자리만 표시해 두었다가 마지막에 뺀다
+    raw = String(raw).replace(/▣<([^<>\n]+?)>/g, '\uE0F0$1\uE0F1'); let t = ''; const u = [], bx = []; let last = 0, m;
     const rx = /([㉠-㉻ⓐ-ⓩⒶ-Ⓩ])<([^<>\n]+?)>|<u>(.+?)<\/u>/g;
     while ((m = rx.exec(raw))) {
       t += raw.slice(last, m.index);
@@ -48,7 +49,13 @@ function rvModel(passage, items, main) {
       last = m.index + m[0].length;
     }
     t += raw.slice(last);
-    M.blocks.push(Object.assign({ type, a: M.text.length, b: M.text.length + t.length, u }, extra));
+    if (t.includes('\uE0F0')) {
+      const base = M.text.length, at = []; let s = '';
+      for (const c of t) { if (c === '\uE0F0') { at.push(s.length); bx.push([base + s.length, 0]); } else if (c === '\uE0F1') { at.push(s.length); if (bx.length) bx[bx.length - 1][1] = base + s.length; } else { at.push(s.length); s += c; } }
+      at.push(s.length); for (const r of u) { r[0] = base + at[r[0] - base]; r[1] = base + at[r[1] - base]; }
+      t = s;
+    }
+    M.blocks.push(Object.assign({ type, a: M.text.length, b: M.text.length + t.length, u, bx }, extra));
     M.text += t + '\n';
   };
   const mark = (type, extra) => M.blocks.push(Object.assign({ type, a: M.text.length, b: M.text.length, u: [] }, extra));
@@ -78,6 +85,7 @@ function rvModel(passage, items, main) {
     }
   };
   if (main === 'i') { doItems(items, '[문항] — 이 판의 검토 대상'); doPassage(passage, '[지문] — 참고(문항 검토가 지문을 가리킨 곳도 표시)'); }
+  else if (main === 'pi') { doPassage(passage, '[지문]'); doItems(items, '[문항]'); }   // 해설 두 단(hs.js)
   else doPassage(passage, '[지문] — 이 판의 검토 대상');
   M.n = rvNorm(M.text, false); M.ns = rvNorm(M.text, true);
   return M;
@@ -87,7 +95,7 @@ function rvNorm(s, noSpace) {
   let t = ''; const map = []; let sp = true;
   for (let i = 0; i < s.length; i++) {
     let c = s[i];
-    if (/[㉠-㉻ⓐ-ⓩⒶ-Ⓩ<>*]/.test(c)) continue;
+    if (/[㉠-㉻ⓐ-ⓩⒶ-Ⓩ▣<>*]/.test(c)) continue;
     if (/[‘’'`′]/.test(c)) c = "'"; else if (/[“”"]/.test(c)) c = '"'; else if (c === '·' || c === 'ㆍ') c = '·';
     else if (/\s/.test(c)) { if (noSpace || sp) continue; c = ' '; }
     sp = c === ' '; t += c; map.push(i);
@@ -159,7 +167,7 @@ function rvLocate(loc, M) {
 }
 function rvQuotes(s, firstOnly) {
   s = String(s || ''); const out = []; let m;
-  const rx = /「([^」]+)」|“([^”]+)”|"([^"\n]+)"|([㉠-㉻ⓐ-ⓩ])<([^<>\n]+)>/g;
+  const rx = /「([^」]+)」|“([^”]+)”|"([^"\n]+)"|([㉠-㉻ⓐ-ⓩ▣])<([^<>\n]+)>/g;
   while ((m = rx.exec(s))) { const q = (m[1] || m[2] || m[3] || m[5] || '').trim(); if (q.length >= 2) out.push(q); }
   if (!out.length) { const rx2 = /‘([^’\n]{4,})’|'([^'\n]{4,})'/g; while ((m = rx2.exec(s))) out.push((m[1] || m[2]).trim()); }
   return firstOnly ? out.slice(0, 1) : out;
@@ -344,12 +352,13 @@ function rvSpanHtml(M, blk, R) {
   const rs = R.filter(r => r.a < blk.b && r.b > blk.a);
   const cut = new Set([blk.a, blk.b]);
   for (const r of rs) { cut.add(Math.max(r.a, blk.a)); cut.add(Math.min(r.b, blk.b)); }
-  for (const [x, y] of blk.u) { cut.add(Math.max(x, blk.a)); cut.add(Math.min(y, blk.b)); }
+  for (const [x, y] of blk.u.concat(blk.bx || [])) { cut.add(Math.max(x, blk.a)); cut.add(Math.min(y, blk.b)); }
   const pts = [...cut].sort((x, y) => x - y); let h = '';
   for (let j = 0; j < pts.length - 1; j++) {
     const x = pts[j], y = pts[j + 1]; if (x >= y) continue;
     let s = rvEsc(M.text.slice(x, y));
     if (blk.u.some(([p, q]) => p <= x && y <= q)) s = `<u>${s}</u>`;
+    if ((blk.bx || []).some(([p, q]) => p <= x && y <= q)) s = `<span class="bx">${s}</span>`;
     const cov = rs.filter(r => r.a <= x && y <= r.b);
     if (cov.length) {
       const top = cov.slice().sort((p, q) => q.rank - p.rank)[0];

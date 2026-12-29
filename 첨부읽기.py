@@ -315,7 +315,7 @@ def read_pdf(data, limit):
         try:
             import fitz as pm
         except ImportError:
-            raise Unreadable("PDF를 읽는 구성 요소(PyMuPDF)가 없습니다. 원클릭 설치를 다시 실행해 주세요.")
+            raise Unreadable("PDF를 읽는 구성 요소(PyMuPDF)가 없습니다. 설치 파일(Install.cmd)을 다시 실행해 주세요.")
     pm.TOOLS.mupdf_display_errors(False)
     with pm.open(stream=data, filetype="pdf") as doc:
         if doc.needs_pass:

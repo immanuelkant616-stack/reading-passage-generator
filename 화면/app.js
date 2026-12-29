@@ -25,6 +25,9 @@ const S = {
   cache: {}, inputsFor: null, jobsKey: '', fails: 0, polling: false,
   importSet: null, edFocus: 'edPassage',
 };
+// 창마다 보던 작업을 기억한다(새로 고쳐도 다른 창의 작업으로 바뀌지 않게)
+try { S.job = S.savedJob = sessionStorage.getItem('dokseo.job') || null; } catch (e) { }
+function keepJob() { try { if (S.newMode || !S.job) sessionStorage.removeItem('dokseo.job'); else sessionStorage.setItem('dokseo.job', S.job); } catch (e) { } }
 // 넣은 검토용 세트는 이 컴퓨터(브라우저 저장소)에 보관 — 창을 새로 고치거나 다시 열어도 시작 전까지 남는다
 function setImport(v) {
   S.importSet = v || null;
@@ -39,9 +42,12 @@ function joinSet(o, head) {
   return t;
 }
 
+const IMPORT_HEAD = '□ 검토할 세트 (시작 전) — [▶ 시작]을 누르면 지문 검토와 문항 검토를 동시에 합니다';
+
 // ── 글 모양 ────────────────────────────────────────────────
 function inline(s) {
   let h = esc(s);
+  h = h.replace(/▣&lt;(.+?)&gt;/g, '<span class="bx">$1</span>');
   h = h.replace(/([ⓐ-ⓩ㉠-㉻Ⓐ-Ⓩ])&lt;(.+?)&gt;/g, '$1<u>$2</u>');
   h = h.replace(/&lt;u&gt;(.+?)&lt;\/u&gt;/g, '<u>$1</u>');
   h = h.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
@@ -76,7 +82,7 @@ function md(src) {
       rows.forEach((r, k) => {
         if (isSep(r)) return;
         const tag = head && k === 0 && rows[1] && isSep(rows[1]) ? 'th' : 'td';
-        h += '<tr>' + cells(r).map(c => `<${tag}>${inline(c)}</${tag}>`).join('') + '</tr>';
+        h += '<tr>' + cells(r).map(c => `<${tag}>${inline(c).replace(/&lt;br\s*\/?&gt;/g, '<br>')}</${tag}>`).join('') + '</tr>';
         head = false;
       });
       out.push(h + '</table>'); continue;
@@ -223,7 +229,7 @@ function renderLive(js) {
 function renderButtons(js) {
   const run = !!(js && js.running);
   $('btnExport').disabled = !(js && js.canExport);
-  $('btnExport').title = js && js.canExport ? '지문·문항(문제지) 또는 해설(해설지)을 한글 파일로 만듭니다. 직접 등록한 한글 양식에 맞춥니다' : '문항까지 나오면 한글 파일로 추출할 수 있습니다';
+  $('btnExport').title = js && js.canExport ? '지문·문항(문제지) 또는 해설(해설지)을 한글 파일로 만듭니다. 고른 한글 양식에 맞춥니다' : '문항까지 나오면 한글 파일로 추출할 수 있습니다';
   $('btnStart').disabled = run;
   $('btnCont').disabled = run || !js;
   $('btnStop').disabled = !run;
@@ -276,7 +282,7 @@ function tabTitle(id, html) { const el = $(id); if (el.innerHTML !== html) el.in
 function render(js) {
   renderMain(js);
   if (typeof chTick === 'function') chTick(js);   // 작업방 제목의 캐릭터와 채팅창(chat.js)
-  fxRestore(); fxRender();   // 오른쪽 형식 검토 창(작업이 바뀌면 그 작업의 마지막 결과)
+  fxRestore(); fxRender();   // 오른쪽 빠른 검토 창(작업이 바뀌면 그 작업의 마지막 결과)
 }
 function renderMain(js) {
   S.last = js;
@@ -286,7 +292,7 @@ function renderMain(js) {
     tabTitle('tabView', '지문·문항'); tabTitle('tabSd', '구조 설계'); tabTitle('tabPw', '지문 제작'); tabTitle('tabPr', '지문 검토'); tabTitle('tabIw', '문항 제작'); tabTitle('tabIr', '문항 검토'); tabTitle('tabFr', '최종 검토'); tabTitle('tabHs', '해설');
     fillVer($('svSel'), [], 0); fillVer($('pvSel'), [], 0); fillVer($('ivSel'), [], 0); fillVer($('hvSel'), [], 0);
     $('sdVerdict').textContent = '';
-    if (S.importSet) { const t = joinSet(S.importSet, '□ 검토할 세트 (시작 전) — [▶ 시작]을 누르면 지문 검토와 문항 검토를 동시에 합니다'); setPane($('paper'), 'imp|' + t, paper(t), 'new'); }
+    if (S.importSet) { const t = joinSet(S.importSet, IMPORT_HEAD); setPane($('paper'), 'imp|' + t, paper(t), 'new'); }
     else setPane($('paper'), 'new', NEW_HTML, 'new');
     $('tabSd').hidden = false; verLabels(false); renderDecide(null);
     renderEditBar(null);
@@ -344,7 +350,16 @@ function renderMain(js) {
   const hv = hsVerdict(js.hr), hvEl = $('hsVerdict');
   if (hvEl.textContent !== hv) { hvEl.textContent = hv; hvEl.className = 'seg-v ' + (hv === 'APPROVE' ? 'acc' : hv === 'REVISE' ? 'rej' : ''); }
   const hsSrc = S.hsSeg === 'r' ? js.hr : js.hw;
-  setPane($('bodyHs'), S.hsSeg + '|' + hsSrc, `<div class="wrap">${md(hsSrc)}</div>`, ver + ':h' + js.hv + S.hsSeg);
+  // 해설 원고: 위에는 최종본(왼쪽)과 해설(오른쪽)을 두 단으로, 아래에는 이어진 해설 원고를 그대로(hs.js)
+  const hsNote = S.hsSeg === 'r' ? '' : js.hv !== last(js.hvs) ? `왼쪽은 지금의 지문·문항입니다. 해설 v${js.hv}은 그 전 판을 보고 쓴 것일 수 있습니다.` : js.hsOk ? '' : '아직 해설 검토 승인 전이거나, 해설을 쓴 뒤 지문·문항이 바뀌었습니다. 왼쪽은 지금의 지문·문항입니다.';
+  const hsKey = S.hsSeg + '|' + hsSrc + (S.hsSeg === 'r' ? '' : '|' + js.view + '|' + hsNote);
+  if ($('bodyHs')._hsKey !== hsKey) {
+    $('bodyHs')._hsKey = hsKey;
+    const two = S.hsSeg === 'r' ? null : hvHtml(hsSrc, js.view, `해설 v${js.hv}`, hsNote);
+    S.hsHtml = `<div class="wrap${two ? ' rv-wrap' : ''}">${two ? two + '<div class="sep">이어서 보기 — 해설 원고 전체</div><div class="hv-all">' + md(hsSrc) + '</div>' : md(hsSrc)}</div>`;
+  }
+  setPane($('bodyHs'), hsKey, S.hsHtml, ver + ':h' + js.hv + S.hsSeg);
+  rvMount($('bodyHs'));
   const log = $('logText'), box = $('paneLog');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   if (log.textContent !== js.log) { log.textContent = js.log || '(아직 기록이 없습니다)'; if (atBottom || S.tab !== 'log') box.scrollTop = box.scrollHeight; }
@@ -368,11 +383,13 @@ async function poll() {
   S.polling = true;
   try {
     const q = S.newMode ? '' : (S.job || '__latest__');
+    const asked = performance.now();
     const st = await api.get(`/api/state?job=${encodeURIComponent(q)}&sv=${S.sv}&pv=${S.pv}&iv=${S.iv}&hv=${S.hv || 0}`);
     S.fails = 0; $('banner').hidden = true;
     // 묻는 사이에 [새 지문]·다른 작업으로 바뀌었으면 늦게 온 답은 버린다(옛 입력이 새 지문 칸을 다시 채우지 않게)
     if ((S.newMode ? '' : (S.job || '__latest__')) !== q) { setTimeout(poll, 0); return; }
     const js = st.job;
+    if (!js && S.savedJob && S.job === S.savedJob) { S.job = S.savedJob = null; setTimeout(poll, 0); return; }   // 기억해 둔 작업 폴더가 없어졌으면 최근 작업으로
     if (js) {
       if (S.job !== js.job) { S.job = js.job; S.cache = {}; }
       if (S.inputsFor !== S.job) await loadInputs(S.job);
@@ -382,18 +399,42 @@ async function poll() {
       S.runJob = js.job; S.wasRunning = js.running;
       watchExport(js);
     } else if (!S.newMode) { S.newMode = true; S.job = null; S.runJob = null; S.wasRunning = false; }
+    keepJob(); engFollow(js || null, asked);
     renderJobs(st.jobs);
-    render(js || null);
+    render(js || null); renderCcAsk(st.jobs);
   } catch (e) {
     if (++S.fails >= 3) $('banner').hidden = false;
   } finally { S.polling = false; }
 }
 
+// ── 영역 (인문·사회·과학) — 고른 영역의 담당자 지침 한 벌로 통째로 바뀐다(영역지침\<영역>\<담당자>.md) ──
+const AREAS = { '인문': { t: '인문', one: '단일 다관점 비교형 — 3~4문항' }, '사회': { t: '사회', one: '단일 사례 적용형 — 4문항' }, '과학': { t: '과학·기술', one: '단일 원리·응용형 — 4문항' } };
+function setArea(v, auto) {
+  S.area = AREAS[v] ? v : ''; S.areaAuto = !!auto;   // auto = 샘플을 따라 저절로 맞춘 것(샘플을 바꾸면 다시 맞춘다)
+  document.querySelectorAll('#optArea [data-v]').forEach(b => { const on = b.dataset.v === S.area; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  const need = !S.area, row = $('areaRow');
+  row.classList.toggle('need', need); $('areaLbl').textContent = need ? '영역 선택' : '영역';
+  row.title = need && !S.newMode && S.job ? '영역을 고르지 않은 작업입니다 — 공통 지침으로 진행합니다. 고르면 다음 단계부터 담당자마다 그 영역의 지침을 씁니다.' : '';
+  $('optType').options[2].textContent = (AREAS[S.area] || AREAS['인문']).one;
+  loadGuideMeta();
+}
+async function pickArea(v) {
+  if (v === S.area) return;
+  if (S.newMode || !S.job) { setArea(v); toast(`담당자 지침을 모두 ‘${AREAS[v].t}’용으로 바꿨습니다.`); return; }
+  // 진행 중인 작업은 엔진처럼 바로 저장해 다음 단계부터 쓴다. 멈춘 작업은 다시 시작할 때 함께 저장한다(끝난 작업의 기록은 바꾸지 않음)
+  if (!(S.last && S.last.running)) { setArea(v); toast(`영역을 ‘${AREAS[v].t}’(으)로 골랐습니다. [이어서 하기]나 [시작]을 누르면 담당자마다 ${AREAS[v].t} 지침으로 일합니다.`); return; }
+  const job = S.job, r = await api.post('/api/area', { job, area: v });
+  if (S.job === job) setArea(v);
+  toast(`영역을 ‘${AREAS[v].t}’(으)로 바꿨습니다. ${r.running ? '지금 단계가 끝나면 다음 단계부터' : '[이어서 하기]부터'} 담당자마다 ${AREAS[v].t} 지침으로 일합니다.`);
+}
+document.querySelectorAll('#optArea [data-v]').forEach(b => { b.onclick = () => guard(() => pickArea(b.dataset.v)); });
+$('btnAreaGuide').onclick = () => guard(() => openGuide('sd'));
+
 async function loadInputs(job) {
   try {
     const r = await api.get('/api/inputs?job=' + encodeURIComponent(job));
     if (S.newMode || S.job !== job) return;
-    $('topic').value = r.topic || ''; $('sample').value = r.sample || ''; $('optType').value = String(r.type || 0);
+    $('topic').value = r.topic || ''; $('sample').value = r.sample || ''; $('optType').value = String(r.type || 0); setArea(r.area);
     $('req').value = r.req || ''; S.reqSaved = r.req || ''; reqBadge();
     S.attach = r.attach || null; if (window.AT_READY) setAttach(S.attach);
   } catch (e) { /* 입력 파일이 없으면 그대로 둔다 */ }
@@ -401,7 +442,7 @@ async function loadInputs(job) {
 }
 
 function payload() {
-  return { attach: window.AT_READY ? attachPayload() : null, topic: $('topic').value, req: $('req').value, sample: $('sample').value, type: +$('optType').value, provider: $('optProvider') ? $('optProvider').value : 'claude', model: $('optModel').value, effort: $('optEffort').value, maxRounds: +$('optMax').value || 0 };
+  return { attach: window.AT_READY ? attachPayload() : null, topic: $('topic').value, req: $('req').value, sample: $('sample').value, type: +$('optType').value, area: S.area || '', ...engRead() };
 }
 
 function selectTab(t) {
@@ -420,8 +461,8 @@ function resetView() { S.sv = 0; S.pv = 0; S.iv = 0; S.hv = 0; S.cache = {}; sel
 
 function enterNewMode(clearImport) {
   S.newMode = true; S.job = null; S.inputsFor = null; S.runJob = null; S.wasRunning = false;
-  $('topic').value = ''; $('sample').value = ''; $('req').value = ''; S.reqSaved = ''; reqBadge(); $('optType').value = '0'; S.attach = null; if (window.AT_READY) setAttach(null); if (clearImport) setImport(null);
-  resetView(); S.jobsKey = ''; render(null); poll();
+  $('topic').value = ''; $('sample').value = ''; $('req').value = ''; S.reqSaved = ''; reqBadge(); $('optType').value = '0'; setArea(''); S.attach = null; if (window.AT_READY) setAttach(null); if (clearImport) setImport(null);
+  resetView(); S.jobsKey = ''; keepJob(); engFollow(null, performance.now()); render(null); poll();
   $('topic').focus();
 }
 
@@ -444,7 +485,7 @@ function ask(title, msg, buttons, cls = '') {
       el.onclick = () => done(b.v); box.appendChild(el);
     });
     document.addEventListener('keydown', onKey);
-    $('modal').hidden = false; (cls === 'stack' ? box.firstChild : box.lastChild).focus();
+    $('modal').hidden = false; (cls === 'stack' || cls === 'pick' ? box.firstChild : box.lastChild).focus();
   });
 }
 
@@ -473,6 +514,11 @@ $('btnStart').onclick = () => guard(async () => {
   if (!imp && !$('sample').value.trim()) {
     const ok = await ask('샘플 없이 시작할까요?', '③ 샘플이 비어 있습니다.\n샘플 없이 일반 기출 수준을 기준으로 시작할까요?', [{ t: '취소' }, { t: '샘플 없이 시작', v: true, cls: 'btn-navy' }]);
     if (!ok) { $('sample').focus(); return; }
+  }
+  if (!S.area) {
+    const v = await ask('어느 영역의 지문인가요?', `고른 영역에 맞는 지침으로 ${imp ? '검토합니다' : '만들고 검토합니다'}.\n\n• 인문: 철학·사상·역사·예술\n• 사회: 법·경제·정책·미디어·사회학\n• 과학·기술: 물리·화학·생명·공학·컴퓨터`, [{ t: '취소' }, ...Object.keys(AREAS).map(k => ({ t: AREAS[k].t, v: k, cls: 'btn-navy' }))], 'pick');
+    if (!v) return;
+    setArea(v);
   }
   if (imp) {
     // 화면 파일만 새것이고 서버가 옛 코드로 떠 있으면 넣은 세트를 무시하고 처음부터 만든다 — 시작 전에 막는다
@@ -593,12 +639,12 @@ function reqBadge() { const b = $('reqBadge'); if (b) b.hidden = S.newMode || !S
 $('req').addEventListener('input', reqBadge);
 
 // AI 엔진·모델·노력·최대 회차는 다음에 열어도 그대로
+// gemini = agy(Google Antigravity), cc = Claude Code(Claude 앱의 토큰). 노력 칸은 Claude일 때만 있고, Gemini는 모델 이름 끝(Medium·High)이 노력이다
 const PROVIDER_MODELS = {
-  claude: [
-    ['', '기본 모델'],
-    ['opus', 'opus'],
-    ['sonnet', 'sonnet 5.6'],
-    ['haiku', 'haiku (시험용)']
+  cc: [
+    ['', '기본 모델 (Sonnet 5.6)'],
+    ['opus', 'Opus 5.6'],
+    ['sonnet', 'Sonnet 5.6']
   ],
   gemini: [
     ['', '기본 모델 (계정 기본값 · 추천)'],
@@ -610,41 +656,79 @@ const PROVIDER_MODELS = {
     ['gemini-pro-orchestrator', 'Gemini Pro Orchestrator (Pro+)']
   ]
 };
-function syncProviderUI(provider) {
-  const p = provider === 'gemini' ? 'gemini' : 'claude';
-  const sel = $('optModel');
-  const list = PROVIDER_MODELS[p];
+// 엔진 설정은 작업마다 서버(엔진.json)에 저장된다. 화면의 고르는 칸은 이 창이 보고 있는 작업의 설정을 보여 주고,
+// 돌고 있을 때 바꾸면 그 작업만 다음 단계부터 바뀐다. 새 지문을 쓸 때는 이 창에서 마지막으로 고른 값(sessionStorage)을 쓴다.
+const ENG = { key: '', at: 0, busy: 0, using: null, old: false };
+const engStore = {
+  get(k) { try { return sessionStorage.getItem('dokseo.' + k); } catch (e) { return null; } },
+  set(k, v) { try { sessionStorage.setItem('dokseo.' + k, v); localStorage.setItem('dokseo.' + k, v); } catch (e) { } },   // localStorage는 다음에 새로 여는 창의 처음 값
+};
+const engRead = () => ({ provider: $('optProvider').value, model: $('optModel').value, effort: $('optProvider').value === 'cc' ? $('optEffort').value : '', maxRounds: +$('optMax').value || 0 });
+const engLabel = v => { const m = /^gemini-(?:4-)?(.+)-(low|medium|high|xhigh)$/.exec(v); return m ? `Gemini 4 ${m[1][0].toUpperCase() + m[1].slice(1)} (${m[2][0].toUpperCase() + m[2].slice(1)})` : v; };
+const engName = e => { const m = (PROVIDER_MODELS[e.provider] || []).find(([v]) => v === e.model); if (e.provider === 'cc') return 'Claude · ' + (e.model && m ? m[1] : 'Sonnet 5.6'); if (e.provider === 'claude') return 'agy의 Claude Sonnet'; return e.model ? (m ? m[1] : engLabel(e.model)) : 'Gemini · 기본 모델'; };
+const engSame = (a, b) => a.provider === b.provider && (a.model || '') === (b.model || '') && (a.effort || '') === (b.effort || '');
+function syncProviderUI(provider, model) {
+  const p = provider === 'cc' ? 'cc' : 'gemini';
+  const sel = $('optModel'), list = PROVIDER_MODELS[p];
   sel.innerHTML = '';
-  for (const [val, label] of list) {
-    const o = document.createElement('option');
-    o.value = val; o.textContent = label;
-    sel.appendChild(o);
+  for (const [val, label] of list) sel.add(new Option(label, val));
+  const want = model !== undefined ? model : (engStore.get('optModel.' + p) ?? '');
+  // 목록에 없는 모델로 돌고 있는 작업이면 항목을 만들어 그대로 보여 준다
+  if (model && !list.some(([v]) => v === model)) sel.add(new Option(engLabel(model), model));
+  sel.value = [...sel.options].some(o => o.value === want) ? want : '';
+  $('fldEffort').hidden = p !== 'cc';
+}
+function engShow(e) {
+  $('optProvider').value = e.provider === 'cc' ? 'cc' : 'gemini';
+  syncProviderUI(e.provider, e.model || '');
+  if (e.provider === 'cc') $('optEffort').value = e.effort || '';
+  const mx = String(+e.maxRounds || 0);
+  if (![...$('optMax').options].some(o => o.value === mx)) $('optMax').add(new Option(mx, mx));
+  $('optMax').value = mx;
+}
+function engDraft() {
+  const p = engStore.get('optProvider') === 'cc' ? 'cc' : 'gemini', mx = engStore.get('optMax');
+  return { provider: p, model: engStore.get('optModel.' + p) || '', effort: p === 'cc' && engStore.get('optEffort') || '', maxRounds: mx !== null && /^\d{1,2}$/.test(mx) ? +mx : 5 };
+}
+// 상태를 받을 때마다: 보고 있는 작업이 바뀌었거나 그 작업의 설정이 (다른 창에서) 바뀌었으면 칸을 맞춘다
+function engFollow(js, asked) {
+  if (js) { ENG.using = js.running && js.engine ? js.engine.using : null; ENG.old = !!(js.engine && js.engine.old); } else { ENG.using = null; ENG.old = false; }
+  if (!ENG.busy && asked >= ENG.at) {   // 바꾸는 중이거나 바꾸기 전에 물은 답이면 건드리지 않는다
+    const e = (js && js.engine) || engDraft(), key = (js ? js.job : '') + '|' + JSON.stringify([e.provider, e.model, e.effort, e.maxRounds]);
+    if (key !== ENG.key) { ENG.key = key; engShow(e); }
   }
-  const savedModel = localStorage.getItem('dokseo.optModel.' + p) ?? (p === 'claude' ? localStorage.getItem('dokseo.optModel') : '');
-  sel.value = list.some(([v]) => v === savedModel) ? savedModel : '';
+  engNote();
 }
-if ($('optProvider')) {
-  const savedProvider = localStorage.getItem('dokseo.optProvider');
-  if (savedProvider === 'gemini' || savedProvider === 'claude') $('optProvider').value = savedProvider;
-  syncProviderUI($('optProvider').value);
-  $('optProvider').addEventListener('change', () => {
-    const p = $('optProvider').value;
-    localStorage.setItem('dokseo.optProvider', p);
-    syncProviderUI(p);
-  });
-  $('optModel').addEventListener('change', () => {
-    const p = $('optProvider').value;
-    localStorage.setItem('dokseo.optModel.' + p, $('optModel').value);
-    if (p === 'claude') localStorage.setItem('dokseo.optModel', $('optModel').value);
-  });
+function engNote() {
+  const n = $('engNote'); let t = '';
+  if (ENG.old) t = '업데이트 전에 시작한 실행이라, 여기서 바꾼 설정은 [정지] → [이어서 하기] 뒤부터 적용됩니다.';
+  else if (ENG.using && ENG.using.auto) {
+    const d = new Date(ENG.using.until), h = d.getHours(), day = d.toDateString() === new Date().toDateString() ? '' : `${d.getMonth() + 1}월 ${d.getDate()}일 `;
+    t = `Gemini 한도가 바닥나 지금은 agy 안의 Claude Sonnet으로 진행 중(Claude 앱 토큰은 쓰지 않음) — ${day}${h < 12 ? '오전' : '오후'} ${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}에 풀리면 Gemini로 돌아갑니다.`;
+  } else if (ENG.using && !engSame(ENG.using, engRead())) t = `지금 단계는 ${engName(ENG.using)}로 진행 중 — 다음 단계부터 위 설정으로 바뀝니다.`;
+  if (n.textContent !== t) n.textContent = t;
+  n.hidden = !t;
+  $('optModel').title = engName(engRead());   // 칸이 좁아 잘리므로 올리면 전체 이름
 }
-for (const id of ['optEffort', 'optMax']) {
-  const saved = localStorage.getItem('dokseo.' + id);
-  // 목록에 없는 회차(전에 직접 적은 수)는 항목을 만들어 그대로 쓴다
-  if (saved !== null && id === 'optMax' && /^\d{1,2}$/.test(saved) && ![...$(id).options].some(o => o.value === String(+saved))) $(id).add(new Option(+saved, +saved));
-  if (saved !== null) $(id).value = id === 'optMax' ? String(+saved || 0) : saved;
-  $(id).addEventListener('change', () => localStorage.setItem('dokseo.' + id, $(id).value));
+async function engChanged() {
+  const e = engRead();
+  engStore.set('optProvider', e.provider); engStore.set('optModel.' + e.provider, e.model); if (e.provider === 'cc') engStore.set('optEffort', e.effort); engStore.set('optMax', String(e.maxRounds));
+  engNote();
+  if (S.newMode || !S.job) return;
+  const job = S.job; ENG.busy++;
+  try {
+    const r = await api.post('/api/engine', { ...e, job });
+    if (S.job === job && r.running && !ENG.old) toast(`이 작업만 다음 단계부터 ${engName(e)}로 진행합니다.`);
+  } catch (x) { ENG.key = ''; throw x;   // 받아들여지지 않았으면 저장된 설정으로 되돌려 보여 준다
+  } finally { ENG.busy--; ENG.at = performance.now(); }
 }
+// 창을 열 때 마지막 값을 이 창의 것으로 떠 둔다 — 그 뒤 다른 창에서 바꿔도 따라가지 않는다
+for (const k of ['optProvider', 'optModel.cc', 'optModel.gemini', 'optEffort', 'optMax']) {
+  try { if (sessionStorage.getItem('dokseo.' + k) === null) sessionStorage.setItem('dokseo.' + k, localStorage.getItem('dokseo.' + k) ?? (k === 'optMax' ? '5' : '')); } catch (e) { }
+}
+engShow(engDraft());
+$('optProvider').addEventListener('change', () => { syncProviderUI($('optProvider').value); guard(engChanged); });
+for (const id of ['optModel', 'optEffort', 'optMax']) $(id).addEventListener('change', () => guard(engChanged));
 
 // ── 직접 수정 ──────────────────────────────────────────────
 const ED_STAGE = { passage: '지문 단계', items: '문항 단계', final: '최종본' };
@@ -701,7 +785,7 @@ function openEditor(r) {
     final: '모든 단계가 끝난 최종본입니다. 자유롭게 고치고 [저장만](Ctrl+S) 하거나, [저장하고 최종 검토]로 최종 검토만 다시 할 수 있습니다.<br>고친 내용은 ‘최종 검토’ 탭 아래 ‘사용자 직접 수정 내역’에 남고, 최종 검토자는 이를 되돌리지 않습니다.',
     passage: '저장하면 새 지문 판(사용자 직접 수정)이 되고, 지문 검토자가 고친 내용까지 포함해 검토합니다. 이후 집필자는 고친 내용을 유지합니다.',
     items: '저장하면 새 문항 판(사용자 직접 수정)이 되고, 블라인드 풀이·문항 검토를 고친 내용까지 포함해 다시 합니다. 지문을 고치면 승인된 지문이 바뀝니다.',
-    set: '검토 의견은 오른쪽 ‘피드백’ 칸에서 보고, 검토자가 만든 수정 제안본은 [제안본 불러오기]로 한 번에 넣을 수 있습니다(Ctrl+Z로 되돌리기).<br>[저장만](Ctrl+S)은 새 세트로 저장만 하고, [저장하고 다시 검토]는 저장한 세트를 지문 검토·문항 검토로 다시 검토한 뒤 멈춥니다.',
+    set: '오른쪽 칸에 마우스를 대거나 누르면 그 자리에 색이 나타나고, [변경]에 대면 미리보기, 누르면 글에 들어갑니다. 검토자의 수정 제안본 전체는 [제안본 불러오기]로 한 번에 넣습니다(모두 Ctrl+Z로 되돌리기).<br>[저장만](Ctrl+S)은 새 세트로 저장만 하고, [저장하고 다시 검토]는 저장한 세트를 지문 검토·문항 검토로 다시 검토한 뒤 멈춥니다.',
     import: '지문은 문단마다 빈 줄로 나누고, 문항은 ‘1. … ?’ 머리와 ①~⑤ 선지 모양으로 넣으세요. 정답은 알면 적고, 모르면 비워 두세요(블라인드 풀이로 확인).<br>소재·샘플은 비워도 됩니다. 샘플을 넣으면 그 지문 구조·문항 방식을 기준으로 검토합니다.',
   };
   $('edHint').innerHTML = hints[r.stage] || '';
@@ -712,9 +796,10 @@ function openEditor(r) {
   ED.prop = { p: r.proposalP || '', i: r.proposalI || '', a: r.proposalA || '' };
   $('edPropP').hidden = !ED.prop.p; $('edPropI').hidden = !ED.prop.i || !hasItems;
   ED.fb = r.stage === 'set' ? [['p', '지문 검토', r.reviewP], ['i', '문항 검토', r.reviewI]].filter(x => x[2]) : r.stage === 'final' && r.reviewF ? [['f', '최종 검토', r.reviewF]] : [];
-  PX.ed = null; ED.fbCur = ''; $('edPxBtn').disabled = false;
-  // 제작 중에 자동으로 돈 형식(문장) 검토(같은 판)가 있으면 피드백 칸에 '형식 검토'로 넣는다([적용] 가능)
-  if (String(r.proofX || '').trim()) { PX.ed = { state: 'done', text: r.proofX, rows: proofRows(r.proofX), loop: true }; ED.fb.push(['x', '형식 검토', '']); }
+  PX.ed = null; ED.fbCur = ''; $('edPxBtn').disabled = $('edPxLocal').disabled = false;
+  // 제작 중에 자동으로 돈 문장 검토(같은 판)가 있으면 피드백 칸에 "빠른 검토"로 넣는다([반영] 가능)
+  if (String(r.proofX || '').trim()) { PX.ed = { state: 'done', text: r.proofX, rows: proofRows(r.proofX), loop: true }; ED.fb.push(['x', '빠른 검토', '']); }
+  rcOpen(r);   // 검토 모드: 지문 검토·문항 검토를 수정 사항마다 칸으로(cards.js)
   renderFbSeg();
   showFb(ED.fb.length ? ED.fb[0][0] : ''); edFbOpen(r.stage === 'set' && ED.fb.length > 0);
   $('edSym').hidden = true; S.edFocus = 'edPassage';
@@ -731,7 +816,9 @@ function showFb(k) {
   const x = ED.fb.find(f => f[0] === k);
   ED.fbCur = k;
   $('edFbSeg').querySelectorAll('[data-fb]').forEach(b => b.classList.toggle('on', b.dataset.fb === k));
-  if (k === 'x') { $('edFbBody').innerHTML = proofHtml(PX.ed, edProofFields()); $('edFbBody').scrollTop = 0; return; }
+  pvClear(); rcClear();
+  if (RC.sets[k]) { rcRender(false); return; }
+  if (k === 'x') { $('edFbBody').innerHTML = proofHtml(PX.ed, 'ed'); $('edFbBody').scrollTop = 0; return; }
   const t = x ? String(x[2]).replace(/===\s*수정 제안본 시작\s*===[\s\S]*?===\s*수정 제안본 끝\s*===/, '\n(수정 제안본은 위쪽 [제안본 불러오기] 버튼으로 편집 칸에 넣을 수 있습니다)') : '';
   $('edFbBody').innerHTML = t ? `<div class="wrap">${md(t)}</div>` : '<div class="placeholder">(피드백이 없습니다)</div>';
   $('edFbBody').scrollTop = 0;
@@ -892,6 +979,7 @@ const MARKS = [
   { k: 'ga', t: '㉠<구절>', d: '구절을 선택하고 누르면 감쌉니다 → 한글 파일: ‘㉠ 구절’처럼 원문자 뒤 구절에 밑줄 (다음 기호 자동)' },
   { k: 'a', t: 'ⓐ<구절>', d: '어휘 문항용 → 한글 파일: ‘ⓐ 구절’ + 밑줄 (다음 기호 자동)' },
   { k: 'u', t: '<u>구절</u>', d: '기호 없는 밑줄 → 한글 파일: 밑줄만 그은 구절' },
+  { k: 'bx', t: '▣<구절>', d: '네모 → 한글 파일: 구절에 네모(글자 테두리). 발문이 묻는 표현이 지문에 처음 나온 자리에는 문항 제작 때 자동으로 붙습니다' },
   { k: 'brk', t: '[A] … [/A]', d: '문장·문단 구간을 선택해 감쌉니다 → 한글 파일: 구간 왼쪽에 [A] 대괄호(구간 높이에 맞춤). 이미 있으면 [B]로' },
   { k: 'bogi', t: '<보기>', d: '문항 칸에 한 줄로 → 한글 파일: <보기> 상자(표). 아래 줄부터 선지 ① 앞까지가 상자 안에 들어감' },
   { k: 'pt', t: '[3점]', d: '발문 끝에 → 한글 파일: ‘기호’ 글자 모양의 [3점]' },
@@ -963,6 +1051,9 @@ function symMark(k) {
   if (k === 'ga' || k === 'a') {
     if (/[\n<>]/.test(sel)) { toast('표지로 감쌀 구절은 한 줄 안에서, < > 없이 골라 주세요.'); return; }
     edInsert(nextCirc(k) + '<', '>');
+  } else if (k === 'bx') {
+    if (/[\n<>]/.test(sel)) { toast('네모를 칠 구절은 한 줄 안에서, < > 없이 골라 주세요.'); return; }
+    edInsert('▣<', '>');
   } else if (k === 'u') edInsert('<u>', '</u>');
   else if (k === 'brk') { const L = nextLetter(); edInsert(`[${L}]`, `[/${L}]`); }
   else if (k === 'bogi') edInsert('<보기>', '', { line: true });
@@ -972,43 +1063,76 @@ function symMark(k) {
 buildSym();
 
 // ── 지침 수정 ──────────────────────────────────────────────
-const G = { key: null, orig: '' };
+const G = { key: null, area: '', orig: '', list: [] };
 const gDirty = () => G.key !== null && $('gmText').value !== G.orig;
+const gFile = f => f.replace(/^영역지침\\/, '').replace(/\\/g, ' · ').replace(/^과학 · /, '과학·기술 · ');
+const gUrl = (p, area) => `${p}area=${encodeURIComponent(area || '')}`;
 
+// 탭 위의 지침 이름도 고른 영역의 것으로
 async function loadGuideMeta() {
+  const area = S.area || '';
+  document.querySelectorAll('[data-gk]').forEach(el => { el.textContent = AREAS[area] ? AREAS[area].t + ' 지침' : '지침'; });
   try {
-    const r = await api.get('/api/guides');
-    for (const g of r.guides) document.querySelectorAll(`[data-meta="${g.key}"]`).forEach(el => { el.textContent = `${g.file} · ${g.modified} 수정`; });
+    const r = await api.get(gUrl('/api/guides?', area));
+    if (area !== (S.area || '')) return;
+    G.list = r.guides;
+    for (const g of r.guides) document.querySelectorAll(`[data-meta="${g.key}"]`).forEach(el => { el.textContent = `${gFile(g.file)} · ${g.modified} 수정`; });
   } catch (e) { }
 }
 
-async function openGuide(key) {
-  const r = await api.get('/api/guide?key=' + encodeURIComponent(key));
-  G.key = key; G.orig = r.text;
+// 지금 고른 영역의 지침을 연다. 영역을 아직 고르지 않은 새 작업이면 어느 영역의 것인지 묻는다
+async function openGuide(key, area) {
+  if (area === undefined) area = S.area || '';
+  if (!G.list.length) await loadGuideMeta();
+  const byArea = (G.list.find(g => g.key === key) || {}).byArea;
+  if (byArea && !area && (S.newMode || !S.job) && $('guideModal').hidden) {
+    area = await ask('어느 영역의 지침을 볼까요?', '영역마다 담당자 지침이 따로 있습니다.', Object.keys(AREAS).map(k => ({ t: AREAS[k].t, v: k })));
+    if (!area) return;
+  }
+  const r = await api.get(gUrl(`/api/guide?key=${encodeURIComponent(key)}&`, area));
+  G.key = key; G.area = r.area; G.orig = r.text = r.text.replace(/\r\n?/g, '\n');   // 입력 칸은 줄바꿈을 \n으로 바꾸므로 맞춰 둔다(고치지 않았는데 '수정됨'으로 보이던 문제)
   $('gmTitle').textContent = r.title;
-  $('gmSub').textContent = `${r.file} · 마지막 수정 ${r.modified}`;
+  $('gmSub').textContent = `${gFile(r.file)} · 마지막 수정 ${r.modified}`;
   $('gmText').value = r.text; $('gmDirty').hidden = true; $('gmReset').disabled = !r.hasDefault;
+  $('gmPick').hidden = !r.byArea;
+  if (r.byArea) {
+    $('gmRole').innerHTML = G.list.filter(g => g.byArea).map(g => `<option value="${g.key}">${esc(g.name)}</option>`).join('');
+    $('gmRole').value = key;
+    document.querySelectorAll('#gmArea [data-v]').forEach(b => { const on = b.dataset.v === G.area; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); if (!b.dataset.v) b.hidden = !on && !(S.job && !S.newMode && !S.area); });
+    $('gmNote').textContent = G.area ? `${AREAS[G.area].t} 작업에만 쓰는 지침입니다. 다른 영역의 지침은 바뀌지 않습니다.` : '영역을 고르지 않은 작업이 쓰는 지침입니다.';
+  }
   $('guideModal').hidden = false;
   const ta = $('gmText'); ta.focus(); ta.setSelectionRange(0, 0); ta.scrollTop = 0;
 }
+// 창 안에서 영역이나 담당자를 바꾼다(고치던 것이 있으면 먼저 묻는다)
+async function switchGuide(key, area) {
+  if (key !== G.key || area !== G.area) { if (await leaveGuide()) await openGuide(key, area); }
+  $('gmRole').value = G.key;
+}
+document.querySelectorAll('#gmArea [data-v]').forEach(b => { b.onclick = () => guard(() => switchGuide(G.key, b.dataset.v)); });
+$('gmRole').onchange = () => guard(() => switchGuide($('gmRole').value, G.area));
 
 async function saveGuide() {
   if (G.key === null) return;
   const text = $('gmText').value;
-  const r = await api.post('/api/guide', { key: G.key, text });
+  const r = await api.post('/api/guide', { key: G.key, area: G.area, text });
   G.orig = text; $('gmDirty').hidden = true;
-  $('gmSub').textContent = `${r.file} · 마지막 수정 ${r.modified}`;
+  $('gmSub').textContent = `${gFile(r.file)} · 마지막 수정 ${r.modified}`;
   const when = S.last && S.last.running ? ' 지금 진행 중인 단계가 끝난 뒤, 다음 단계부터 적용됩니다.' : ' 다음 실행부터 적용됩니다.';
   toast(r.warn ? '저장했습니다. 주의: ' + r.warn : '저장했습니다.' + when, r.warn ? 9000 : 4000);
   loadGuideMeta();
 }
 
+// 저장하지 않은 것이 있으면 묻는다. 계속 고치겠다면 false
+async function leaveGuide(what = '넘어가기') {
+  if (!gDirty()) return true;
+  const v = await ask('지침 수정', '저장하지 않은 수정 내용이 있습니다.', [{ t: '계속 수정' }, { t: `저장하지 않고 ${what}`, v: 'discard', cls: 'btn-danger' }, { t: `저장하고 ${what}`, v: 'save', cls: 'btn-navy' }]);
+  if (!v) return false;
+  if (v === 'save') await saveGuide();
+  return true;
+}
 async function closeGuide() {
-  if (gDirty()) {
-    const v = await ask('지침 수정', '저장하지 않은 수정 내용이 있습니다.', [{ t: '계속 수정' }, { t: '저장하지 않고 닫기', v: 'discard', cls: 'btn-danger' }, { t: '저장하고 닫기', v: 'save', cls: 'btn-navy' }]);
-    if (!v) return;
-    if (v === 'save') await saveGuide();
-  }
+  if (!(await leaveGuide('닫기'))) return;
   $('guideModal').hidden = true; G.key = null;
 }
 
@@ -1018,9 +1142,9 @@ $('gmClose').onclick = () => guard(closeGuide);
 $('gmReset').onclick = () => guard(async () => {
   const ok = await ask('기본값으로 되돌리기', '이 지침을 기본값(처음 설치된 판)으로 되돌립니다.\n지금 내용은 ‘지침백업’ 폴더에 보관됩니다.', [{ t: '취소' }, { t: '되돌리기', v: true, cls: 'btn-danger' }]);
   if (!ok) return;
-  const r = await api.post('/api/guide-reset', { key: G.key });
-  G.orig = r.text; $('gmText').value = r.text; $('gmDirty').hidden = true;
-  $('gmSub').textContent = `${r.file} · 마지막 수정 ${r.modified}`;
+  const r = await api.post('/api/guide-reset', { key: G.key, area: G.area });
+  G.orig = r.text = r.text.replace(/\r\n?/g, '\n'); $('gmText').value = r.text; $('gmDirty').hidden = true;
+  $('gmSub').textContent = `${gFile(r.file)} · 마지막 수정 ${r.modified}`;
   toast('기본값으로 되돌렸습니다.'); loadGuideMeta();
 });
 document.querySelectorAll('[data-guide]').forEach(b => { b.onclick = () => guard(() => openGuide(b.dataset.guide)); });
@@ -1208,6 +1332,11 @@ async function applyGichul() {
     const two = main.gi.length > 1 && main.s.groups.filter((g, i) => main.gi.includes(i) && g.title).length > 1;
     if (two && $('optType').value !== '1') { $('optType').value = '1'; note = ' 기본 틀이 (가)·(나) 지문이라 지문 유형을 ‘주제 통합형’으로 바꿨습니다.'; }
     else if (!two && $('optType').value === '1') { $('optType').value = '0'; note = ' 기본 틀이 한 편짜리 지문이라 지문 유형을 ‘자동’으로 바꿨습니다.'; }
+    // 영역을 아직 고르지 않았으면 기본 틀 샘플의 영역으로 맞춘다. 이미 고른 것은 바꾸지 않고 알려만 준다
+    if (AREAS[main.s.area] && main.s.area !== S.area) {
+      if ((!S.area || S.areaAuto) && (S.newMode || !S.job)) { setArea(main.s.area, true); note += ` 영역을 샘플과 같은 ‘${AREAS[main.s.area].t}’(으)로 맞췄습니다.`; }
+      else if (S.area) note += ` 기본 틀 샘플은 ‘${AREAS[main.s.area].t}’ 지문인데 영역은 ‘${AREAS[S.area].t}’(으)로 골라 두었습니다.`;
+    }
   }
   $('gcModal').hidden = true;
   const gs = gcGroups();
@@ -1233,10 +1362,10 @@ document.querySelectorAll('#gcAreas [data-area]').forEach(b => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('gcModal').hidden && $('modal').hidden) $('gcModal').hidden = true; });
 
-// ── 형식 검토 = 문장 검토 (오타·맞춤법·띄어쓰기·비문·어색한 표현·중의) ─────────
+// ── 빠른 검토 = 문장 검토 (오타·맞춤법·띄어쓰기·비문·어색한 표현·중의) ─────────
 //   제작 중에는 loop가 지문 검토·문항 검토와 함께 돌리고(탭 아래에 보임),
-//   사용자는 오른쪽 '형식 검토' 창이나 직접 수정 창의 [형식 검토]로 언제든 따로 부른다(진행 중인 작업은 멈추지 않음).
-//   모델은 고른 엔진·모델·노력과 상관없이 Claude Sonnet·낮음으로 고정(loop.ps1 Start-ProofAgent).
+//   사용자는 오른쪽 '빠른 검토' 창이나 직접 수정 창의 [외부 AI 검토]·[로컬 AI 검토]로 언제든 따로 부른다(진행 중인 작업은 멈추지 않음).
+//   엔진은 고른 것을 따르고 모델·노력만 가벼운 것으로 고정(Claude면 Sonnet 5.6·낮음, Gemini면 Hydrogen·낮음 — loop.ps1 Get-UseEngine).
 const PX = { dock: null, ed: null };
 let pxTimer = 0;
 function proofRows(text) {
@@ -1245,7 +1374,7 @@ function proofRows(text) {
   return sec.split('\n').map(l => l.trim()).filter(l => l.startsWith('|'))
     .map(l => l.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim()))
     .filter(c => c.length >= 7 && c[0] !== '번호' && !/^:?-{2,}:?$/.test(c[0]))
-    .map(c => ({ kind: c[1], type: c[2], where: c[3], from: strip(c[4]), to: strip(c[5]), why: c.slice(6).join(' | '), applied: false }));
+    .map(c => ({ kind: c[1], type: c[2], where: c[3], from: strip(c[4]), to: strip(c[5]), why: c.slice(6).join(' | '), ctx: null }));
 }
 function proofSep(text, what) {
   if (!text) return '';
@@ -1255,47 +1384,35 @@ function proofSep(text, what) {
 }
 const pxManual = r => String(r.to || '').trim() === '—';   // 수정안 '—' = 자동으로 고칠 수 없음(직접 판단)
 const edProofFields = () => ['edPassage', 'edItems'].filter(id => !$(id).closest('.ed-col').hidden);
-function proofFind(fields, from) {
-  if (!from) return null;
-  for (const id of fields) { const i = $(id).value.indexOf(from); if (i >= 0) return { id, i }; }
-  return null;
-}
-function proofApply(fields, row) {
-  const f = proofFind(fields, row.from); if (!f) return false;
-  const ta = $(f.id); ta.focus(); ta.setSelectionRange(f.i, f.i + row.from.length);
-  if (!document.execCommand('insertText', false, row.to)) { ta.setRangeText(row.to, f.i, f.i + row.from.length, 'end'); ta.dispatchEvent(new Event('input')); }
-  row.applied = true;
-  return true;
-}
-function proofHtml(x, fields) {
-  if (!x) return '<div class="placeholder">(아직 검토하지 않았습니다. [형식 검토](AI)나 [내장 검사](토큰 0)를 누르면 지금 칸의 글을 문장 단위로 검토합니다)</div>';
-  if (x.state === 'running') return `<div class="px-run"><span class="spin"></span>형식 검토 중… ${Math.round((Date.now() - x.started) / 1000)}초<br><small>보통 30초~2분 걸립니다. 그동안 글을 계속 고쳐도 됩니다(검토는 시작할 때의 글로 합니다).</small></div>`;
+// kind: dock(오른쪽 창) · ed(직접 수정 창). 자리 찾기·색칠·반영은 apply.js
+function proofHtml(x, kind) {
+  if (!x) return '<div class="placeholder">(아직 검토하지 않았습니다. [외부 AI 검토]나 [로컬 AI 검토]를 누르면 지금 칸의 글을 검토합니다)</div>';
+  if (x.state === 'running') {
+    const loc = x.engine === 'local', pct = x.total ? Math.round(x.done / x.total * 100) : 0;
+    return `<div class="px-run" role="status"><img src="${FX_WHO[loc ? 'local' : 'ext'].img}" alt=""><b>${loc ? '로컬 AI' : '외부 AI'}가 읽고 있어요</b><span>${Math.round((Date.now() - x.started) / 1000)}초${x.total ? ` · ${pct}%` : ''}</span><div class="px-bar${x.total ? '' : ' wait'}"><i style="width:${x.total ? pct : 30}%"></i></div><small>보통 ${loc ? '1분 안팎' : '30초~2분'} 걸립니다. 그동안 글을 고쳐도 됩니다(검토는 시작할 때의 글로 합니다).</small></div>`;
+  }
   if (x.state === 'error') return `<div class="px-err"><b>검토하지 못했습니다</b><br>${esc(x.error || '')}</div>`;
   const rows = x.rows || [], must = rows.filter(r => /필수/.test(r.kind)).length;
-  let h = `<div class="px-sum"><b>필수 ${must}건</b> · 권고 ${rows.length - must}건${x.sec ? ` · ${x.sec}초` : ''}${x.engine === 'local' ? ' · 내장 검사(토큰 0)' : ''}${x.loop ? '<br><small>제작 중 검토와 함께 돈 결과입니다. 위쪽 [형식 검토]를 누르면 지금 칸의 글로 다시 검토합니다.</small>' : ''}</div>`;
+  let h = `<div class="px-sum"><b>필수 ${must}건</b> · 권고 ${rows.length - must}건${x.sec ? ` · ${x.sec}초` : ''}${x.loop ? '' : x.engine === 'local' ? ' · 로컬 AI' : ' · 외부 AI'}${x.loop ? '<br><small>제작 중 검토와 함께 돈 결과입니다. 위쪽 [외부 AI 검토]·[로컬 AI 검토]를 누르면 지금 칸의 글로 다시 검토합니다.</small>' : ''}</div>`;
+  if (x.note) h += `<div class="px-note">${esc(x.note)}</div>`;
   if (!rows.length) h += '<div class="placeholder">고칠 곳이 없습니다.</div>';
+  const M = rows.length ? pvGet(kind) : null;
   h += '<ol class="px-list">' + rows.map((r, i) => {
     const manual = pxManual(r);
-    let btn = '';
-    if (fields && manual) {
-      // 자동 수정안이 없는 지적(호응·중의 등): 칸에서 찾아 선택만 한다
-      btn = proofFind(fields, r.from) ? `<button class="btn btn-xs btn-ghost" data-pf="${i}" title="칸에서 이 구절을 찾아 선택합니다(자동 수정안 없음 — 직접 고치기)">찾기</button>` : '';
-    } else if (fields) {
-      // Ctrl+Z 등으로 되돌렸으면(수정안이 칸에서 사라짐) 다시 [적용]을 보인다
-      if (r.applied && !(r.to ? proofFind(fields, r.to) : !proofFind(fields, r.from))) r.applied = false;
-      btn = r.applied ? '<button class="btn btn-xs btn-ghost" disabled>적용됨</button>'
-        : proofFind(fields, r.from) ? `<button class="btn btn-xs btn-line" data-px="${i}" title="칸에서 원문 구절을 찾아 수정안으로 바꿉니다(Ctrl+Z로 되돌리기)">적용</button>`
-          : '<button class="btn btn-xs btn-ghost" disabled title="원문 구절을 칸에서 찾지 못했습니다(이미 고쳤거나 글이 바뀜)">찾지 못함</button>';
-    }
+    const st = pvState(M, r);
     const diff = manual ? `<mark class="px-m">${esc(r.from)}</mark><span class="px-arrow">→</span><i class="px-self">직접 판단</i>`
       : `<del>${esc(r.from)}</del><span class="px-arrow">→</span><ins>${esc(r.to)}</ins>`;
-    return `<li class="px-item ${/필수/.test(r.kind) ? 'must' : 'should'}${r.applied ? ' done' : ''}"><div class="px-h"><span class="px-k">${esc(r.kind)}</span><span class="px-t">${esc(r.type)}</span><span class="px-w" title="${esc(r.where)}">${esc(r.where)}</span>${btn}</div>`
+    return `<li class="px-item ${/필수/.test(r.kind) ? 'must' : 'should'}${st.s === 'done' ? ' done' : ''}" data-i="${i}" data-k="${kind}"><div class="px-h"><span class="px-k">${esc(r.kind)}</span><span class="px-t">${esc(r.type)}</span><span class="px-w" title="${esc(r.where)}">${esc(r.where)}</span>${pvButtons(kind, i, st)}</div>`
       + `<div class="px-d">${diff}</div>${r.why ? `<div class="px-y">${esc(r.why)}</div>` : ''}</li>`;
   }).join('') + '</ol>';
   return h + `<details class="px-raw"><summary>검토 결과 전문</summary><div class="wrap">${md(x.text)}</div></details>`;
 }
-// 오른쪽 형식 검토 창
-const FX = { open: localStorage.getItem('dokseo.fxOpen') === '1', key: '', tried: {} };
+// 오른쪽 빠른 검토 창
+const FX_WHO = {
+  ext: { t: '외부 AI', img: 'study-gemini.svg', more: () => `<ul><li>왼쪽에서 고른 AI 엔진의 가벼운 모델이 읽습니다(지금 ${payload().provider === 'cc' ? 'Claude Sonnet' : 'Gemini Hydrogen'} · 노력 낮음).</li><li>문맥까지 읽고 오타·맞춤법·띄어쓰기·비문·어색한 표현·중의적 표현을 찾습니다.</li><li>보통 30초~2분 걸리고, 고른 엔진의 사용량을 조금 씁니다.</li></ul><button class="btn btn-xs btn-line" id="fxGuide">검토 지침 보기</button>` },
+  local: { t: '로컬 AI', img: 'study-local.svg', more: () => '<ul><li>이 PC 안에서만 돕니다. 토큰도 인터넷도 쓰지 않고, 보통 1분 안팎 걸립니다.</li><li><b>규칙 검사</b>: 맞춤법·띄어쓰기·문장 부호, 호응·중의 신호</li><li><b>오타 보조</b>: 규칙으로 못 잡는 틀린 글자와 조사</li><li><b>뜻이 반대인 문장</b>: 지문에서 앞뒤가 반대인 문장, 참이어야 하는데 지문과 반대인 선지</li><li>작은 모델이라 놓치는 것이 있습니다. ‘(AI)’가 붙은 지적은 참고로만 보세요. 정답이나 논리는 판단하지 않습니다.</li></ul><button class="btn btn-xs btn-line" id="fxRules">내 맞춤법 규칙</button>' },
+};
+const FX = { open: localStorage.getItem('dokseo.fxOpen') === '1', key: '', tried: {}, more: '', text: '', n: 0 };
 function fxSetOpen(v) {
   FX.open = v; localStorage.setItem('dokseo.fxOpen', v ? '1' : '0');
   $('fxDock').classList.toggle('open', v); FX.key = ''; fxRender();
@@ -1305,10 +1422,10 @@ function fxSourceInfo() {
   const src = pxSource();
   if (!src || (!src.passage.trim() && !src.items.trim())) return null;
   const label = !S.newMode && S.job ? `작업 ‘${S.job.replace(/^\d{8}-\d{6}_/, '')}’의 지문·문항` : '넣어 둔 검토용 지문·문항';
-  return { ...src, label, job: !S.newMode && S.job ? S.job : '' };
+  return { ...src, label, answers: pxAnswers(), job: !S.newMode && S.job ? S.job : '' };
 }
 function fxRestore() {
-  // 작업을 바꾸면 그 작업에서 마지막으로 한 형식 검토 결과를 다시 불러온다
+  // 작업을 바꾸면 그 작업에서 마지막으로 한 빠른 검토 결과를 다시 불러온다
   const job = !S.newMode && S.job ? S.job : '';
   if (!job || FX.tried[job] || (PX.dock && PX.dock.job === job)) return;
   FX.tried[job] = true;
@@ -1316,84 +1433,82 @@ function fxRestore() {
   api.get(`/api/proofread?job=${encodeURIComponent(job)}&id=${encodeURIComponent(id)}`).then(r => {
     if (PX.dock && PX.dock.state === 'running') return;
     const label = r.label || `작업 ‘${job.replace(/^\d{8}-\d{6}_/, '')}’의 지문·문항`;
-    if (r.state === 'done') { PX.dock = { id, job, state: 'done', text: r.text, sec: r.sec, rows: proofRows(r.text), label, at: r.at, engine: r.engine }; FX.key = ''; fxRender(); }
-    else if (r.state === 'running') { PX.dock = { id, job, state: 'running', started: Date.now(), label }; FX.key = ''; fxRender(); proofTick(); }
+    if (r.state === 'done') { PX.dock = { id, job, state: 'done', text: r.text, sec: r.sec, rows: proofRows(r.text), label, at: r.at, engine: r.engine, note: r.note }; FX.key = ''; fxRender(); }
+    else if (r.state === 'running') { PX.dock = { id, job, state: 'running', started: Date.now(), label, engine: r.engine, done: r.done, total: r.total }; FX.key = ''; fxRender(); proofTick(); }
   }).catch(() => { });
 }
 function fxRender() {
   const x = PX.dock, job = !S.newMode && S.job ? S.job : '';
   const dot = $('fxDot'); dot.hidden = !x || x.state === 'error' || (x.state === 'done' && !(x.rows || []).length);
   dot.classList.toggle('run', !!(x && x.state === 'running'));
-  dot.title = x && x.state === 'running' ? '형식 검토 중' : '형식 검토 결과가 있습니다';
+  dot.title = x && x.state === 'running' ? '빠른 검토 중' : '빠른 검토 결과가 있습니다';
   if (!FX.open) return;
-  const stale = x && x.job !== job;
-  const key = [x ? x.id + x.state + (x.rows || []).length : '-', job, stale, x && x.state === 'running' ? Math.round((Date.now() - x.started) / 1000) : ''].join('|');
+  const stale = x && x.job !== job, show0 = x && !stale;
+  const text = show0 && x.state === 'done' ? pvText('dock') : ''; if (text !== FX.text) { FX.text = text; FX.n++; }   // 글이 바뀌면 [반영]·[반영됨]을 다시 맞춘다
+  const key = [FX.n, text ? pvBlocked() : '', S.editing, FX.more, payload().provider, !!fxSourceInfo(), x ? x.id + x.state + (x.rows || []).length : '-', job, stale, x && x.state === 'running' ? Math.round((Date.now() - x.started) / 1000) : ''].join('|');
   if (key === FX.key) return;
   FX.key = key;
   const b = $('fxBody'), keep = b.scrollTop, can = !!fxSourceInfo();
-  const go = (t, cls) => `<button class="btn ${cls}" id="fxGo"${can ? '' : ' disabled'} title="지금 ‘지문·문항’의 글(발문·선지·<보기> 포함)을 문장 단위로 검토합니다. 진행 중인 작업은 멈추지 않습니다.">${t}</button>`;
-  const loc = (t, cls) => `<button class="btn ${cls}" id="fxLocal"${can ? '' : ' disabled'} title="이 PC 안에서 바로 검사합니다(토큰·인터넷을 쓰지 않음, 1~3초) — 자주 틀리는 표기·띄어쓰기·문장 부호·호응/중의 신호">${t}</button>`;
-  const nara = `<button class="btn btn-sm btn-ghost" id="fxNara"${can ? '' : ' disabled'} title="바른한글(나라 맞춤법 검사기) 사이트를 열고 글을 1,000자씩 나눠 복사해 줍니다 — 사이트에 붙여 넣고 [검사하기]">바른한글 ↗</button>`;
-  const mine = '<button class="btn btn-xs btn-ghost" id="fxRules" title="내장 검사의 내 규칙(바로잡을 말·그냥 둘 말)을 고칩니다">내 규칙</button>';
-  if (!x || (stale && x.state !== 'running')) {
-    b.innerHTML = `<div class="fx-center">${go('형식 검토 (AI)', 'btn-navy fx-go')}${loc('내장 검사 (토큰 0)', 'btn-line fx-go')}<p>${can ? '지금 ‘지문·문항’에 있는 글을 오타·맞춤법·띄어쓰기·문장 부호·비문·어색한 표현·중의적 표현 기준으로 검토해 문제가 있는 곳을 여기에 띄웁니다.' : '검토할 지문·문항이 없습니다. 작업을 고르거나, [✎ 검토할 지문·문항 넣기]로 글을 넣으세요.'}</p><p>형식 검토(AI): Claude Sonnet(노력 낮음) 고정 · 보통 30초~2분 · 문맥까지 읽음<br>내장 검사: 이 PC 안에서 1~3초 · 토큰·인터넷을 쓰지 않음 · 맞춤법·띄어쓰기·문장 부호와 호응·중의 신호</p><div class="fx-more">${nara}${mine}</div></div>`;
-  } else {
+  const run = !!x && x.state === 'running', show = x && (!stale || run);
+  const card = k => `<div class="fx-card ${k}${FX.more === k ? ' more' : ''}"><button class="fx-pick" data-fx="${k}"${can && !run ? '' : ' disabled'} aria-label="${FX_WHO[k].t}로 검토하기"><img src="${FX_WHO[k].img}" alt=""><b>${FX_WHO[k].t}</b></button><button class="fx-q" data-fxq="${k}" aria-expanded="${FX.more === k}" aria-controls="fxMore">설명<i></i></button></div>`;
+  let h = `<div class="fx-cards${show ? ' mini' : ''}">${card('ext')}${card('local')}</div>`;
+  if (FX.more) h += `<div class="fx-more ${FX.more}" id="fxMore">${FX_WHO[FX.more].more()}</div>`;
+  if (!show) h += `<p class="fx-say">${can ? '지금 ‘지문·문항’에 있는 글을 검토해 문제가 있는 곳을 여기에 띄웁니다.' : '검토할 지문·문항이 없습니다. 작업을 고르거나, [✎ 검토할 지문·문항 넣기]로 글을 넣으세요.'}</p>`;
+  else {
     const fix = x.state === 'done' && (x.rows || []).length && S.last && S.last.editStage && !S.editing
-      ? '<button class="btn btn-sm btn-line" id="fxEdit" title="직접 수정 창을 열고 이 결과를 피드백 칸에 넣습니다. 항목마다 [적용]으로 바로 고칠 수 있습니다">✎ 직접 수정 창에서 고치기</button>' : '';
-    const run = x.state === 'running';
-    b.innerHTML = `<div class="fx-top">${go(run ? '검토 중…' : '형식 검토 (AI)', 'btn-sm btn-navy')}${loc('내장 검사', 'btn-sm btn-line')}${nara}${fix}<div class="grow"></div>${mine}</div>`
-      + `<div class="fx-src${stale ? ' stale' : ''}">${esc(x.label || '')}${x.at ? ' · ' + esc(String(x.at).replace('T', ' ').slice(5, 16)) : ''}${stale ? ' — 다른 작업의 결과입니다' : ''}</div>`
-      + proofHtml(x, null);
-    if (run) { $('fxGo').disabled = true; $('fxLocal').disabled = true; }
+      ? '<button class="btn btn-sm btn-line" id="fxEdit" title="직접 수정 창을 열고 이 결과를 피드백 칸에 넣습니다. 자동 수정안이 없는 곳도 바로 고칠 수 있습니다">✎ 직접 수정 창에서 고치기</button>' : '';
+    h += `<div class="fx-src${stale ? ' stale' : ''}">${esc(x.label || '')}${x.at ? ' · ' + esc(String(x.at).replace('T', ' ').slice(5, 16)) : ''}${stale ? ' — 다른 작업의 결과입니다' : ''}</div>` + proofHtml(x, 'dock') + fix;
   }
+  if (!PV.on.startsWith('ed')) pvClear();   // 직접 수정 창의 색은 건드리지 않는다
+  b.innerHTML = h;
   b.scrollTop = keep;
-  if ($('fxGo')) $('fxGo').onclick = () => guard(fxStart);
-  if ($('fxLocal')) $('fxLocal').onclick = () => guard(fxLocalStart);
-  if ($('fxNara')) $('fxNara').onclick = () => { const s = fxSourceInfo(); if (s) naraOpen(s.passage, s.items); };
+  b.querySelectorAll('[data-fx]').forEach(e => { e.onclick = () => guard(e.dataset.fx === 'ext' ? fxStart : fxLocalStart); });
+  b.querySelectorAll('[data-fxq]').forEach(e => { e.onclick = () => { const k = e.dataset.fxq; FX.more = FX.more === k ? '' : k; fxRender(); const q = b.querySelector(`[data-fxq="${k}"]`); if (q) q.focus(); }; });
+  if ($('fxGuide')) $('fxGuide').onclick = () => guard(() => openGuide('px'));
   if ($('fxRules')) $('fxRules').onclick = () => guard(() => openGuide('pl'));
   if ($('fxEdit')) $('fxEdit').onclick = () => guard(fxToEditor);
 }
 async function fxStart() {
   const src = fxSourceInfo();
   if (!src) { toast('검토할 지문·문항이 없습니다.'); return; }
-  const r = await api.post('/api/proofread', { job: src.job, passage: src.passage, items: src.items, label: src.label });
+  const r = await api.post('/api/proofread', { provider: payload().provider, job: src.job, passage: src.passage, items: src.items, label: src.label });
   PX.dock = { id: r.id, job: src.job, state: 'running', started: Date.now(), label: src.label };
   if (src.job) localStorage.setItem('dokseo.fxLast.' + src.job, r.id);
   FX.key = ''; fxRender(); proofTick();
 }
-// 내장 검사(토큰 0): 서버가 맞춤법점검.py를 바로 돌려 결과를 돌려준다(기다림 없음)
+// 로컬 AI(토큰 0): 서버가 로컬검토.py를 띄우고, 화면은 외부 AI와 똑같이 상태를 물으며 기다린다
 async function fxLocalStart() {
   const src = fxSourceInfo();
   if (!src) { toast('검사할 지문·문항이 없습니다.'); return; }
-  const r = await api.post('/api/proofread-local', { job: src.job, passage: src.passage, items: src.items, label: src.label });
-  PX.dock = { id: r.id, job: src.job, state: r.state || 'done', text: r.text, sec: r.sec, rows: proofRows(r.text), label: r.label || src.label, at: r.at, engine: 'local', error: r.error };
+  const r = await api.post('/api/proofread-local', { job: src.job, passage: src.passage, items: src.items, answers: src.answers, label: src.label });
+  PX.dock = { id: r.id, job: src.job, state: 'running', started: Date.now(), label: r.label || src.label, engine: 'local' };
   if (src.job) localStorage.setItem('dokseo.fxLast.' + src.job, r.id);
-  FX.key = ''; fxRender();
+  FX.key = ''; fxRender(); proofTick();
 }
 async function fxToEditor() {
   const x = PX.dock; if (!x || x.state !== 'done') return;
   await editBegin();
   if ($('edModal').hidden) return;
-  PX.ed = { state: 'done', text: x.text, rows: proofRows(x.text), sec: x.sec, engine: x.engine };
-  if (!ED.fb.find(f => f[0] === 'x')) { ED.fb.push(['x', '형식 검토', '']); renderFbSeg(); }
+  PX.ed = { state: 'done', text: x.text, rows: proofRows(x.text), sec: x.sec, engine: x.engine, note: x.note };
+  if (!ED.fb.find(f => f[0] === 'x')) { ED.fb.push(['x', '빠른 검토', '']); renderFbSeg(); }
   showFb('x'); edFbOpen(true); proofRender('ed');
 }
 function proofRender(k) {
   if (k === 'dock') { FX.key = ''; fxRender(); }
   else if (!$('edModal').hidden && ED.fbCur === 'x') {
     const b = $('edFbBody'), keep = b.scrollTop;
-    b.innerHTML = proofHtml(PX.ed, edProofFields()); b.scrollTop = keep;
+    pvClear(); b.innerHTML = proofHtml(PX.ed, 'ed'); b.scrollTop = keep;
   }
-  $('edPxBtn').disabled = !!(PX.ed && PX.ed.state === 'running');
+  $('edPxBtn').disabled = $('edPxLocal').disabled = !!(PX.ed && PX.ed.state === 'running');
 }
 async function proofStart(k) {
   const fields = edProofFields();
   const val = id => fields.includes(id) ? $(id).value : '';
   const passage = val('edPassage'), items = val('edItems');
   if (!passage.trim() && !items.trim()) { toast('검토할 글이 없습니다.'); return; }
-  const r = await api.post('/api/proofread', { job: S.newMode ? '' : (S.job || ''), passage, items, label: '직접 수정 창의 지문·문항' });
+  const r = await api.post('/api/proofread', { provider: payload().provider, job: S.newMode ? '' : (S.job || ''), passage, items, label: '직접 수정 창의 지문·문항' });
   PX.ed = { id: r.id, job: r.job || '', state: 'running', started: Date.now() };
-  if (!ED.fb.find(f => f[0] === 'x')) { ED.fb.push(['x', '형식 검토', '']); renderFbSeg(); }
+  if (!ED.fb.find(f => f[0] === 'x')) { ED.fb.push(['x', '빠른 검토', '']); renderFbSeg(); }
   showFb('x'); edFbOpen(true);
   proofRender('ed'); proofTick();
 }
@@ -1402,10 +1517,10 @@ async function proofLocalStart() {
   const val = id => fields.includes(id) ? $(id).value : '';
   const passage = val('edPassage'), items = val('edItems');
   if (!passage.trim() && !items.trim()) { toast('검사할 글이 없습니다.'); return; }
-  const r = await api.post('/api/proofread-local', { job: S.newMode ? '' : (S.job || ''), passage, items, label: '직접 수정 창의 지문·문항' });
-  PX.ed = { id: r.id, job: r.job || '', state: r.state || 'done', text: r.text, sec: r.sec, rows: proofRows(r.text), engine: 'local', error: r.error };
-  if (!ED.fb.find(f => f[0] === 'x')) { ED.fb.push(['x', '형식 검토', '']); renderFbSeg(); }
-  showFb('x'); edFbOpen(true); proofRender('ed');
+  const r = await api.post('/api/proofread-local', { job: S.newMode ? '' : (S.job || ''), passage, items, answers: $('edAnswers').value, label: '직접 수정 창의 지문·문항' });
+  PX.ed = { id: r.id, job: r.job || '', state: 'running', started: Date.now(), engine: 'local' };
+  if (!ED.fb.find(f => f[0] === 'x')) { ED.fb.push(['x', '빠른 검토', '']); renderFbSeg(); }
+  showFb('x'); edFbOpen(true); proofRender('ed'); proofTick();
 }
 function proofTick() {
   clearTimeout(pxTimer);
@@ -1418,12 +1533,13 @@ function proofTick() {
         const r = await api.get(`/api/proofread?job=${encodeURIComponent(x.job)}&id=${encodeURIComponent(x.id)}`);
         if (PX[k] !== x) continue;
         if (r.state === 'done') {
-          Object.assign(x, { state: 'done', text: r.text, sec: r.sec, rows: proofRows(r.text), at: r.at || x.at });
+          Object.assign(x, { state: 'done', text: r.text, sec: r.sec, rows: proofRows(r.text), at: r.at || x.at, note: r.note });
           const m = x.rows.filter(w => /필수/.test(w.kind)).length;
           chime();
           const away = k === 'dock' ? !FX.open : $('edModal').hidden;
-          if (away) toast(`형식 검토가 끝났습니다 — 필수 ${m}건 · 권고 ${x.rows.length - m}건${k === 'dock' ? '. 오른쪽 [형식 검토] 창을 펼쳐 보세요.' : ''}`, 6000);
+          if (away) toast(`빠른 검토가 끝났습니다 — 필수 ${m}건 · 권고 ${x.rows.length - m}건${k === 'dock' ? '. 오른쪽 [빠른 검토] 창을 펼쳐 보세요.' : ''}`, 6000);
         } else if (r.state === 'error') Object.assign(x, { state: 'error', error: r.error });
+        else { x.done = r.done; x.total = r.total; }
       } catch (e) { /* 다음 번에 다시 묻는다 */ }
       proofRender(k);
     }
@@ -1433,14 +1549,10 @@ function proofTick() {
 function proofClick(e) {
   const f = e.target.closest('[data-pf]');
   if (f) {
-    const row = PX.ed && PX.ed.rows && PX.ed.rows[+f.dataset.pf], hit = row && proofFind(edProofFields(), row.from);
+    const row = PX.ed && PX.ed.rows && PX.ed.rows[+f.dataset.pf], hit = row && pvState(pvGet('ed'), row).hit;
     if (!hit) { toast('원문 구절을 칸에서 찾지 못했습니다.'); return; }
-    const ta = $(hit.id); ta.focus(); ta.setSelectionRange(hit.i, hit.i + row.from.length); return;
+    pvClear(); const w = pvSplit($('edColP').hidden ? '' : $('edPassage').value, hit), ta = $(w.k === 'p' ? 'edPassage' : 'edItems'); ta.focus(); ta.setSelectionRange(w.a, w.b);
   }
-  const b = e.target.closest('[data-px]'); if (!b) return;
-  const row = PX.ed && PX.ed.rows && PX.ed.rows[+b.dataset.px]; if (!row) return;
-  if (!proofApply(edProofFields(), row)) toast('원문 구절을 칸에서 찾지 못했습니다.');
-  proofRender('ed');
 }
 $('edFbBody').addEventListener('click', e => { if (ED.fbCur === 'x') proofClick(e); });
 $('edPxBtn').onclick = () => guard(() => proofStart('ed'));
@@ -1452,7 +1564,7 @@ $('edNara').onclick = () => { const f = edProofFields(); naraOpen(f.includes('ed
 //   글을 1,000자 이하 조각으로 나눠 복사해 주고, 기본 브라우저로 사이트를 연다 → 사용자가 붙여 넣고 [검사하기].
 const NARA = { chunks: [], done: {}, opened: false, src: { passage: '', items: '' }, clean: localStorage.getItem('dokseo.naraClean') !== '0' };
 const NARA_LIMIT = 1000;
-function naraPrep(s) { return NARA.clean ? s.replace(/[㉠-㉻ⓐ-ⓩⒶ-Ⓩ]/g, '').replace(/<(?!\s*보\s*기\s*>)([^<>\n]{1,40})>/g, '$1') : s; }
+function naraPrep(s) { return NARA.clean ? s.replace(/[㉠-㉻ⓐ-ⓩⒶ-Ⓩ▣]/g, '').replace(/<(?!\s*보\s*기\s*>)([^<>\n]{1,40})>/g, '$1') : s; }
 function naraChunks(passage, items) {
   const blocks = [];
   String(passage || '').replace(/\r\n/g, '\n').split(/\n\s*\n/).map(b => b.trim()).filter(Boolean)
@@ -1517,6 +1629,11 @@ function splitView(t) {
   const p = /\[지문\][^\n]*\n([\s\S]*?)(?=\n\[문항\]|\n\[정답\]|$)/.exec(t), i = /\[문항\][^\n]*\n([\s\S]*?)(?=\n\[정답\]|$)/.exec(t);
   return { passage: p ? p[1].trim() : '', items: i ? i[1].trim() : '' };
 }
+// 정답표(로컬 AI가 '참이어야 할 선지'를 고르는 데 쓴다)
+function pxAnswers() {
+  if (!S.newMode && S.last && S.last.view) return (/\n\[정답\]\s*([^\n]*)/.exec(String(S.last.view)) || [])[1] || '';
+  return (S.importSet && S.importSet.answers) || '';
+}
 function pxSource() {
   if (!S.newMode && S.last && S.last.view && S.last.view.trim()) return splitView(S.last.view);
   if (S.importSet) return { passage: S.importSet.passage || '', items: S.importSet.items || '' };
@@ -1539,18 +1656,25 @@ setInterval(() => { if (FX.open && PX.dock && PX.dock.state === 'running') fxRen
 
 // ── 한글 파일 추출 ─────────────────────────────────────────
 const EX = { job: null, last: '' };
-EX.errors = { q: '', hs: '' };
+EX.errors = { q: '', hs: '' }; EX.loaded = { q: false, hs: false };
+const DEFAULT_COVER = '2028학년도 OMEGA 모의고사 문제지 1회';
+const DEFAULT_COVER_H = '국어　영역　1회　해설';
 EX.kind = localStorage.getItem('dokseo.exKind') === 'hs' ? 'hs' : 'q';
-// 문제지와 해설지의 등록 목록과 선택은 독립적이다.
+// 양식은 종류마다 따로: q = 문제지(기본 OMEGA_독서), hs = 해설지(기본 해설지). 기본 양식이 없는 설치본은 직접 넣은 양식만 쓴다
+const TPL_DEF = { q: 'OMEGA_독서', hs: '해설지' };
+const TPL_BUILTIN_LABEL = { q: 'OMEGA 독서 문제지 (기본)', hs: 'OMEGA 국어 해설지 (기본)' };
 const TPL_KEY = { q: 'dokseo.exTpl', hs: 'dokseo.exTplH' };
-EX.sel = { q: localStorage.getItem(TPL_KEY.q) || '', hs: localStorage.getItem(TPL_KEY.hs) || '' };
+EX.sel = { q: localStorage.getItem(TPL_KEY.q) || TPL_DEF.q, hs: localStorage.getItem(TPL_KEY.hs) || TPL_DEF.hs };
 EX.lists = { q: [], hs: [] };
 Object.defineProperty(EX, 'tpl', { get() { return EX.sel[EX.kind]; }, set(v) { EX.sel[EX.kind] = v; } });
 Object.defineProperty(EX, 'tpls', { get() { return EX.lists[EX.kind]; }, set(v) { EX.lists[EX.kind] = v; } });
 const exTplInfo = () => EX.tpls.find(t => t.name === EX.tpl) || null;
-const exCoverKey = () => (EX.kind === 'hs' ? 'dokseo.exCoverH' : 'dokseo.exCover') + '.' + EX.tpl;
-const exCoverDef = () => exTplInfo()?.cover || '';
-const exGapKey = () => 'dokseo.exGap.' + EX.tpl;
+const exCoverKey = () => (EX.kind === 'hs' ? 'dokseo.exCoverH' : 'dokseo.exCover') + (EX.tpl === TPL_DEF[EX.kind] ? '' : '.' + EX.tpl);
+const exCoverDef = () => {
+  const t = exTplInfo(), def = EX.kind === 'hs' ? DEFAULT_COVER_H : DEFAULT_COVER;
+  return !t ? '' : t.builtin || !t.cover ? def : t.cover;
+};
+const exGapKey = () => EX.tpl === 'OMEGA_독서' ? 'dokseo.exGap' : 'dokseo.exGap.' + EX.tpl;
 function hasTemplate() {
   const t = exTplInfo();
   return !!t && !t.error && !$('exTplAdd').disabled;
@@ -1616,9 +1740,9 @@ async function loadTpls(select) {
   EX.errors[k] = '';
   try { list = (await api.get('/api/templates?kind=' + k)).templates || []; }
   catch (e) { list = []; EX.errors[k] = e.message; }
-  EX.lists[k] = list;
+  EX.lists[k] = list; EX.loaded[k] = true;
   if (select) EX.sel[k] = select;
-  if (!list.some(t => t.name === EX.sel[k])) EX.sel[k] = (list.find(t => !t.error) || list[0])?.name || '';
+  if (!list.some(t => t.name === EX.sel[k])) EX.sel[k] = (list.find(t => t.builtin) || list.find(t => !t.error) || list[0])?.name || '';
   if (EX.kind !== k) return;            // 그사이 종류를 바꿨으면 화면은 그대로
   fillTplSel();
   renderTpl(true);
@@ -1627,19 +1751,19 @@ function fillTplSel() {
   const list = EX.tpls;
   $('exTplSel').disabled = !list.length;
   if (!list.length) {
-    $('exTplSel').innerHTML = '<option value="">등록한 양식 없음</option>';
+    $('exTplSel').innerHTML = `<option value="">${EX.loaded[EX.kind] ? '넣은 양식 없음' : '양식 목록을 읽는 중…'}</option>`;
     return;
   }
-  $('exTplSel').innerHTML = list.map(t => `<option value="${esc(t.name)}">${esc(t.name)}${t.source ? ' — ' + esc(t.source) : ''}${t.error ? ' (읽기 실패)' : ''}</option>`).join('');
+  $('exTplSel').innerHTML = list.map(t => `<option value="${esc(t.name)}">${esc(t.builtin ? TPL_BUILTIN_LABEL[EX.kind] : t.name)}${t.source && !t.builtin ? ' — ' + esc(t.source) : ''}${t.error ? ' (읽기 실패)' : ''}</option>`).join('');
   $('exTplSel').value = EX.tpl;
 }
 function renderTpl(reset) {
   const t = exTplInfo();
-  $('exTplDel').hidden = !t;
+  $('exTplDel').hidden = !t || t.builtin;
   $('exGo').disabled = !hasTemplate() || !exReady(S.last) || S.last?.exp?.state === 'running';
   $('exCover').disabled = !hasTemplate();
-  $('exTplRep').innerHTML = !t ? '<li>위의 ‘＋ 한글 파일로 양식 추가’에서 .hwp 또는 .hwpx 파일을 선택하세요.</li>' : t.error ? `<li class="err">${esc(t.error)}</li>` : (t.report || []).map(x => `<li>${esc(x)}</li>`).join('');
-  $('exTplSum').textContent = !t ? EX.errors[EX.kind] || '한글 파일을 추가하면 추출할 수 있습니다.' : `양식에서 찾은 것 (${t.source || t.name})`;
+  $('exTplRep').innerHTML = !t && !EX.loaded[EX.kind] ? '<li>양식 목록을 읽는 중…</li>' : !t ? '<li>위의 ‘＋ 한글 파일로 양식 추가’에서 .hwp 또는 .hwpx 파일을 선택하세요.</li>' : t.error ? `<li class="err">${esc(t.error)}</li>` : (t.report || []).map(x => `<li>${esc(x)}</li>`).join('');
+  $('exTplSum').textContent = !t ? (EX.loaded[EX.kind] ? EX.errors[EX.kind] || '한글 파일을 추가하면 추출할 수 있습니다.' : '양식에서 찾은 것') : t.builtin ? '양식에서 찾은 것' : `양식에서 찾은 것 (${t.source || t.name})`;
   if (reset) {
     $('exCover').value = localStorage.getItem(exCoverKey()) || exCoverDef();
     if (EX.kind !== 'hs') $('exGap').value = localStorage.getItem(exGapKey()) || String(t && t.gap != null ? t.gap : 2);
@@ -1690,7 +1814,7 @@ $('exTplFile').onchange = () => guard(async () => {
   }
 });
 $('exTplDel').onclick = () => guard(async () => {
-  const t = exTplInfo(); if (!t) return;
+  const t = exTplInfo(); if (!t || t.builtin) return;
   const ok = await ask('양식 지우기', `양식 '${t.name}'을 이 프로그램에서 지울까요?\n(넣었던 원래 한글 파일과 이미 만든 ${EX.kind === 'hs' ? '해설지' : '문제지'}는 그대로입니다)`, [{ t: '취소' }, { t: '지우기', v: true, cls: 'btn-danger' }]);
   if (!ok) return;
   await api.post('/api/template-del', { name: t.name, kind: EX.kind });

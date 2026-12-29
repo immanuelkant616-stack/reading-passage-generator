@@ -17,7 +17,8 @@
 #   어디까지 했는지는 작업 폴더의 파일로 판단하므로, 다시 실행하면 이어서 한다.
 #   단계 다시 하기(화면 [↺ 단계 다시 하기]): 서버가 파일을 '되돌림_시각' 폴더로 옮기거나 검토 전 판을 만들어 두면, 그 단계부터 이어서 한다.
 #     검토후멈춤.txt가 있으면 지문·문항 검토가 승인이 아닐 때 고치기 전에 한 번 멈춘다.
-#   사용 한도: 클로드 한도에 걸리면 멈추지 않고 풀리는 시각까지 기다렸다가 같은 호출을 다시 한다(Wait-Limit). 6시간 넘게 남았으면 멈춘다.
+#   AI 엔진은 둘(사용자 지정 12-24): gemini = Google Antigravity(agy), cc = Claude(Claude Code, Claude 앱의 토큰). 서로 저절로 넘어가지 않고 사용자가 화면에서 고른다.
+#   사용 한도: 고른 엔진의 한도가 바닥나면 풀릴 때까지 기다리고, 그사이 화면에서 엔진을 바꾸면 바로 그 엔진으로 이어 한다(Wait-Agent·Wait-Limit).
 #   멈춤: 작업 폴더에 STOP 파일 → 진행 중인 단계를 마치고 멈춤
 #   문장 검토(문장검토자.md): 지문 검토·문항 검토(검토 모드는 세트 검토)와 동시에 돌고, '필수'(오타·맞춤법·비문·중의)가 남으면 승인하지 않는다.
 #     따로 부르기: .\loop.ps1 -RunDir <폴더> -ProofIn <입력.md> -ProofOut <결과.md> -ProofState <상태.json> → 그 검토만 하고 끝낸다(화면 [문장 검토]).
@@ -28,7 +29,7 @@ param(
   [Parameter(Mandatory = $true)][string]$RunDir,
   [switch]$Continue,
   [int]$MaxRounds = 5,
-  [string]$Provider = 'claude',
+  [string]$Provider = 'gemini',   # gemini = agy, cc = Claude Code
   [string]$Model = '',
   [string]$Effort = '',
   [string]$ProofIn = '',
@@ -48,13 +49,15 @@ $stateFile = Join-Path $RunDir '상태.txt'
 $viewFile = Join-Path $RunDir '지문과문항.md'
 
 function Get-RunPath([string]$name) { Join-Path $RunDir $name }
-function Get-RolePath([string]$name) { Join-Path $root $name }
+. (Join-Path $PSScriptRoot 'area.ps1')
+# 담당자의 업무 지침: 고른 영역의 것(영역지침\<영역>\<담당자>.md). 부를 때마다 영역.txt를 보므로 도는 중에 바꾸면 다음 호출부터 적용된다
+function Get-RolePath([string]$name) { Get-AreaRolePath (Get-AreaOf $RunDir) $name }
 function Read-Utf8([string]$p) { if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p, $utf8) } else { '' } }
 function Write-Utf8([string]$p, [string]$t) { [IO.File]::WriteAllText($p, $t, $utf8) }
 function Write-Log([string]$m) { [IO.File]::AppendAllText($logFile, "[$(Get-Date -Format 'HH:mm:ss')] $m`r`n", $utf8) }
 function Set-State([string]$s) { Write-Utf8 $stateFile "$s|$(Get-Date -Format o)" }
 function Test-Stop { if (Test-Path -LiteralPath $stopFile) { Remove-Item -LiteralPath $stopFile -Force; return $true }; return $false }
-function Stop-Run([string]$reason, [string]$logMsg) { Write-Log $logMsg; Set-State "종료|$reason" }
+function Stop-Run([string]$reason, [string]$logMsg) { Write-TokenSummary; Write-Log $logMsg; Set-State "종료|$reason" }
 function NN([int]$n) { '{0:D2}' -f $n }
 
 # [↺ 단계 다시 하기]에서 '검토 결과가 나오면 고치기 전에 멈추기'를 고르면 생기는 표시.
@@ -68,69 +71,43 @@ function Test-ReviewPause([string]$what, [string]$verdict) {
 }
 function Or-None([string]$t, [string]$none) { if ($t) { $t } else { $none } }
 
-$Provider = if ($Provider) { $Provider.ToLower() } else { 'claude' }
-if ($Provider -ne 'gemini') { $Provider = 'claude' }
+# 예전 설정의 'claude'는 agy의 클로드 모델이라는 뜻이었다. Claude 앱의 토큰은 화면에서 새로 Claude를 고른 때(cc)만 쓴다
+if ($Provider -ne 'cc') { $Provider = 'gemini' }
+if ($Provider -eq 'gemini') { $Effort = ''; if ($Model -notmatch '^gemini') { $Model = '' } }   # 제미나이는 모델 이름 끝(-medium 등)이 노력이다
 
 . (Join-Path $root 'setup\runtime.ps1')
-$claude = Get-DokseoCli claude
 $agy = Get-DokseoCli agy
 
 $webTools = 'WebSearch,WebFetch'
 
-# 에이전트 호출을 시작만 한다(기다리지 않음). 두 에이전트를 동시에 돌릴 때 쓴다.
-#   $tools: '' = 도구 없음, 'WebSearch,WebFetch' = 자료 탐색 허용
-function Start-AgentOnce([string]$roleFile, [string]$inputText, [string]$tools = '') {
-  if ($Provider -eq 'gemini') {
-    if (-not $agy -or -not (Test-Path -LiteralPath $agy)) {
-      throw 'Google Antigravity CLI(agy)를 찾지 못했습니다. Install.cmd를 실행해 설치하고 Google 계정으로 로그인해 주세요.'
-    }
-    $roleText = Read-Utf8 $roleFile
-    $combinedInput = "[시스템 지시 — 아래 역할 지침을 최우선으로 따르라]`n" + $roleText + "`n`n---`n`n[작업 입력 자료]`n" + $inputText
-    $gPrompt = if ($tools) {
-      'Follow the system instructions and process the Korean input provided via stdin. You may use web search or web fetch if needed. Output ONLY the final requested Markdown response directly to stdout without creating or editing local files.'
-    } else {
-      'Follow the system instructions and process the Korean input provided via stdin. Do NOT use any tools or edit local files. Output ONLY the final requested Markdown response directly to stdout.'
-    }
-    $a = @('-p', $gPrompt, '--disable-slash-commands')
-    if ($tools) { $a += '--mode'; $a += 'auto' } else { $a += '--mode'; $a += 'plan' }
-    if ($Model) { $a += @('--model', $Model) }
-    if ($Effort) { $a += @('--effort', $Effort) }
-    $argStr = ($a | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
-    if ($agy -match '\.(cmd|bat)$') {
-      $psi = New-Object Diagnostics.ProcessStartInfo "$env:WINDIR\System32\cmd.exe"
-      $psi.Arguments = '/d /s /c ""' + $agy + '" ' + $argStr + '"'
-    } else {
-      $psi = New-Object Diagnostics.ProcessStartInfo $agy
-      $psi.Arguments = $argStr
-    }
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $psi.RedirectStandardInput = $true
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.StandardOutputEncoding = $utf8
-    $psi.StandardErrorEncoding = $utf8
-    $psi.WorkingDirectory = $RunDir
-    # AI Studio API 키 대신 Google 구독 계정(Antigravity OAuth)을 사용하도록 환경 변수 정리
-    if ($psi.EnvironmentVariables.ContainsKey('GEMINI_API_KEY')) { $psi.EnvironmentVariables.Remove('GEMINI_API_KEY') }
-    if ($psi.EnvironmentVariables.ContainsKey('GOOGLE_API_KEY')) { $psi.EnvironmentVariables.Remove('GOOGLE_API_KEY') }
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    $p = [Diagnostics.Process]::Start($psi)
-    $errTask = $p.StandardError.ReadToEndAsync()
-    $w = New-Object IO.StreamWriter($p.StandardInput.BaseStream, $utf8)
-    $w.Write($combinedInput); $w.Close()
-    return @{ P = $p; Out = $p.StandardOutput.ReadToEndAsync(); Err = $errTask; Sw = $sw; Provider = 'gemini(agy)' }
+# 고른 모델·노력을 agy의 모델 이름으로 바꾼다. 이름 끝의 -low/-medium/-high와 --effort가 다르면 agy가 거절하므로 이름 하나로만 넘긴다
+function Resolve-AgyModel([string]$p, [string]$m, [string]$f) {
+  if ($p -eq 'claude') {
+    if ($m -match 'haiku') { $f = 'low' }
+    $lv = $(if ($f -eq 'low') { 'low' } elseif (@('high', 'xhigh', 'max') -contains $f) { 'high' } else { 'medium' })
+    # 새 버전이 agy에 나오면(agy models) 여기만 고친다
+    return @{ Model = "claude-$(if ($m -match 'opus') { 'opus' } else { 'sonnet' })-5-5-$lv"; Effort = '' }
   }
-
-  $a = @('-p', '시스템 지시에 따라 아래 자료로 작업하라.', '--system-prompt-file', $roleFile)
-  if ($tools) { $a += @('--tools', $tools, '--allowedTools', $tools) } else { $a += '--tools=' }
-  $a += @('--strict-mcp-config', '--no-session-persistence')
-  # 'sonnet'만 넘기면 Claude Code가 고른 버전(12-23 현재 5.5)이 불리므로 버전을 정해 부른다. 새 버전이 나오면 여기만 고친다
-  if ($Model) { $a += @('--model', $(if ($Model -eq 'sonnet') { 'claude-sonnet-5-6' } else { $Model })) }
-  if ($Effort) { $a += @('--effort', $Effort) }
-  if (-not $claude) { throw 'Claude Code CLI가 없습니다. Install.cmd를 다시 실행하세요.' }
-  $psi = New-Object Diagnostics.ProcessStartInfo $claude
-  $psi.Arguments = ($a | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+  if ($m -match '^(.+)-(low|medium|high|xhigh)$') {
+    $fam = $Matches[1]; $lv = $(if ($f) { $f } else { $Matches[2] })
+    if ($lv -eq 'max') { $lv = 'xhigh' }; if ($lv -eq 'xhigh' -and $fam -match 'carbon') { $lv = 'high' }
+    return @{ Model = "$fam-$lv"; Effort = '' }
+  }
+  if ($m -match 'orchestrator') { $f = '' }
+  return @{ Model = $m; Effort = $f }
+}
+# agy를 띄울 준비 (AI Studio API 키 대신 Google 구독 계정을 쓰도록 환경 변수 정리)
+function New-AgyStart([string]$argStr) {
+  if (-not $agy -or -not (Test-Path -LiteralPath $agy)) {
+    throw 'Google Antigravity CLI(agy)를 찾지 못했습니다. agy를 설치하고 Google 계정으로 로그인하거나, AI 엔진을 Claude로 바꿔 주세요.'
+  }
+  if ($agy -match '\.(cmd|bat)$') {
+    $psi = New-Object Diagnostics.ProcessStartInfo "$env:WINDIR\System32\cmd.exe"
+    $psi.Arguments = '/d /s /c ""' + $agy + '" ' + $argStr + '"'
+  } else {
+    $psi = New-Object Diagnostics.ProcessStartInfo $agy
+    $psi.Arguments = $argStr
+  }
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
   $psi.RedirectStandardInput = $true
@@ -139,17 +116,62 @@ function Start-AgentOnce([string]$roleFile, [string]$inputText, [string]$tools =
   $psi.StandardOutputEncoding = $utf8
   $psi.StandardErrorEncoding = $utf8
   $psi.WorkingDirectory = $RunDir
+  foreach ($k in 'GEMINI_API_KEY', 'GOOGLE_API_KEY') { if ($psi.EnvironmentVariables.ContainsKey($k)) { $psi.EnvironmentVariables.Remove($k) } }
+  return $psi
+}
+
+# Claude Code 명령줄. 사용자가 AI 엔진에서 Claude를 골랐을 때만 부른다(사용자 지정 12-24)
+$claudeCli = Get-DokseoCli claude
+function Start-ClaudeCode([string]$roleFile, [string]$inputText, [string]$tools, $e) {
+  if (-not $claudeCli -or -not (Test-Path -LiteralPath $claudeCli)) { throw 'Claude Code를 찾지 못했습니다. Claude Code를 설치하고 로그인하거나, AI 엔진을 Gemini로 바꿔 주세요.' }
+  $a = @('-p', '시스템 지시에 따라 아래 자료로 작업하라.', '--system-prompt-file', $roleFile)
+  if ($tools) { $a += @('--tools', $tools, '--allowedTools', $tools) } else { $a += '--tools=' }
+  # 'sonnet'·'opus'만 넘기면 Claude Code가 버전을 고르므로 버전을 정해 부른다. 새 버전이 나오면 여기와 app.js의 이름만 고친다
+  $a += @('--strict-mcp-config', '--no-session-persistence', '--model', $(if ($e.Model -eq 'opus') { 'claude-opus-5-6' } else { 'claude-sonnet-5-6' }))
+  if ($e.Effort) { $a += @('--effort', $e.Effort) }
+  $a += @('--output-format', 'json')   # 답과 함께 토큰 사용량을 받는다(Get-AgentText·Add-TokenLog)
+  $argStr = ($a | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '
+  $psi = New-Object Diagnostics.ProcessStartInfo $claudeCli, $argStr
+  $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+  $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+  $psi.StandardOutputEncoding = $utf8; $psi.StandardErrorEncoding = $utf8; $psi.WorkingDirectory = $RunDir
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $p = [Diagnostics.Process]::Start($psi)
+  $errTask = $p.StandardError.ReadToEndAsync()
+  $w = New-Object IO.StreamWriter($p.StandardInput.BaseStream, $utf8)
+  $w.Write($inputText); $w.Close()
+  return @{ P = $p; Out = $p.StandardOutput.ReadToEndAsync(); Err = $errTask; Sw = $sw; Provider = 'cc' }
+}
+
+# 에이전트 호출을 시작만 한다(기다리지 않음). 두 에이전트를 동시에 돌릴 때 쓴다.
+#   Gemini는 agy(Google Antigravity)로, Claude는 Claude Code로 부른다
+#   $tools: '' = 도구 없음, 'WebSearch,WebFetch' = 자료 탐색 허용 / $e: Get-UseEngine의 결과
+function Start-AgentOnce([string]$roleFile, [string]$inputText, [string]$tools, $e) {
+  if ($e.Provider -eq 'cc') { return Start-ClaudeCode $roleFile $inputText $tools $e }
+  $roleText = Read-Utf8 $roleFile
+  $gPrompt = if ($tools) {
+    'Follow the system instructions and process the Korean input provided via stdin. You may use web search or web fetch if needed. If a search result only gives a redirect link, open the page itself (or a well-known address such as an encyclopedia) and cite the actual URL you opened. Never cite a URL you did not open. Do not run any command except to fetch a public web page. Output ONLY the final requested Markdown response directly to stdout without reading, creating or editing local files.'
+  } else {
+    'Follow the system instructions and process the Korean input provided via stdin. Do NOT use any tools or edit local files. Output ONLY the final requested Markdown response directly to stdout.'
+  }
+  $combinedInput = $gPrompt + "`n`n[시스템 지시 — 아래 역할 지침을 최우선으로 따르라]`n" + $roleText + "`n`n---`n`n[작업 입력 자료]`n" + $inputText
+  $r = Resolve-AgyModel $e.Provider $e.Model $e.Effort
+  $a = "--disable-slash-commands --mode $(if ($tools) { 'auto' } else { 'plan' })"
+  if ($r.Model) { $a += " --model $($r.Model)" }
+  if ($r.Effort) { $a += " --effort $($r.Effort)" }
+  $psi = New-AgyStart $a
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $p = [Diagnostics.Process]::Start($psi)
   $errTask = $p.StandardError.ReadToEndAsync()
   # PowerShell 5.1 파이프는 한글을 깨뜨리므로 표준 입력에 UTF-8로 직접 쓴다.
   $w = New-Object IO.StreamWriter($p.StandardInput.BaseStream, $utf8)
-  $w.Write($inputText); $w.Close()
-  return @{ P = $p; Out = $p.StandardOutput.ReadToEndAsync(); Err = $errTask; Sw = $sw; Provider = 'claude' }
+  $w.Write($combinedInput); $w.Close()
+  return @{ P = $p; Out = $p.StandardOutput.ReadToEndAsync(); Err = $errTask; Sw = $sw; Provider = $e.Provider }
 }
 
-# ── 클로드 사용 한도: 풀리는 시각까지 그 자리에서 기다렸다가 같은 호출을 다시 한다 ──
-#   메시지 예: You've hit your 5-hour limit · resets 7:10pm (Asia/Seoul) / … weekly limit · resets Dec 25, 3pm
+# ── 사용 한도 ──
+#   agy의 한도는 두 묶음(Gemini / Claude·GPT)이다. Gemini 묶음이 바닥나면 agy 안의 클로드 모델로 이어 하고, 풀리면 돌아간다(Claude 앱의 토큰은 쓰지 않음).
+#   agy가 모두 바닥나거나 Claude의 한도가 바닥나면 풀리는 시각까지 그 자리에서 기다린다. 그사이 사용자가 엔진을 바꾸면 바로 이어 한다.
 #   기다리는 동안 한도대기.txt(재개 시각|풀리는 시각|몇 번째)를 두어 화면이 남은 시간을 보여 준다. 정지(STOP)는 바로 듣는다.
 $limitFile = Join-Path $RunDir '한도대기.txt'
 $limitMaxWait = 6      # 시간: 이보다 오래 걸리면(주간 한도 등) 기다리지 않고 멈춘다
@@ -185,30 +207,211 @@ function Add-ChatOrders([string]$roleFile, [string]$text) {
   return $text + $add
 }
 
-function Start-Agent([string]$roleFile, [string]$inputText, [string]$tools = '') {
+# ── 영역 (인문·사회·과학, 12-28) ── 담당자 지침은 Get-RolePath가 고른 영역의 것으로 준다. 여기서는 도는 중에 바뀐 것을 기록만 한다
+$areaUsed = ''
+function Sync-Area {
+  if ($ProofIn -or $ChatIn) { return }
+  $a = Get-AreaOf $RunDir
+  if ($a -and $a -ne $areaUsed) { if ($areaUsed) { Write-Log "영역 바꿈: $($areaNames[$areaUsed]) → $($areaNames[$a]) — 이제부터 담당자마다 $($areaNames[$a]) 지침을 씀" }; $script:areaUsed = $a }
+}
+# 구조 설계의 '영역 표'와 '예상 문항 포인트' — 문항 제작자에게 넘긴다(오답 함정 고리와 <보기> 방향이 문항까지 이어지게)
+function Get-AreaPlan([string]$structure) {
+  if (-not $structure -or -not (Get-AreaOf $RunDir)) { return '' }
+  $s = $structure -replace "`r`n", "`n"
+  $o = @([regex]::Matches($s, '(?ms)^####[^\n]*영역 표.*?(?=^#{1,6}[ \t]|^-[ \t]+\*\*(?:풀이할|예상|이탈|연계율)|\z)') | ForEach-Object { $_.Value.Trim() })
+  $m = [regex]::Match($s, '(?ms)^[ \t]*-[ \t]*\*\*예상 문항 포인트\*\*.*?(?=^[ \t]*-[ \t]+\*\*이탈|^#{1,6}[ \t]|\z)')
+  if ($m.Success) { $o += $m.Value.Trim() }
+  if (-not $o.Count) { return '' }
+  return "`n`n# 구조 단계의 영역 표·예상 문항 포인트 (참고 — 지문과 어긋나면 지문을, 문항 수·유형은 샘플 문항을 따른다)`n$($o -join "`n`n")"
+}
+
+# ── 작업별 AI 엔진 (엔진.json: 화면에서 고른 설정, 엔진사용.json: 지금 단계가 실제로 쓰는 엔진) ──
+#   에이전트를 부르기 직전마다 엔진.json을 읽으므로, 돌고 있는 중에 화면에서 바꾸면 다음 호출(다음 단계)부터 새 엔진을 쓴다.
+$engineFile = Join-Path $RunDir '엔진.json'
+$engineUseFile = Join-Path $RunDir '엔진사용.json'
+$engineUsed = ''
+function Format-Engine([string]$p, [string]$m, [string]$f) { "$($engNames[$p]) · $(Or-None $m '기본 모델')$(if ($p -eq 'cc') { " · 노력 $(Or-None $f '기본')" })" }
+function Sync-Engine {
+  if ($ProofIn -or $ChatIn) { return }
+  $e = $null; try { $t = Read-Utf8 $engineFile; if ($t) { $e = $t | ConvertFrom-Json } } catch { }   # 쓰는 중이면 다음 호출 때 읽는다
+  if (-not $e -or @('claude', 'gemini', 'cc') -notcontains "$($e.provider)") { return }
+  $np = "$($e.provider)"; $nm = "$($e.model)"; $nf = "$($e.effort)"
+  if ($np -ne 'cc') { $np = 'gemini'; $nf = ''; if ($nm -notmatch '^gemini') { $nm = '' } }   # 예전 설정(claude = agy의 클로드)은 Gemini로
+  $mx = 0
+  if ("$($e.maxRounds)" -match '^\d{1,2}$') {
+    $mx = [int]$e.maxRounds
+    if ($mx -ne $MaxRounds) {
+      $script:MaxRounds = $mx; $script:finalFixMax = $(if ($mx -gt 0) { [Math]::Min(3, $mx) } else { 0 })
+      Write-Log "단계별 최대 회차 바꿈: $(if ($mx) { $mx } else { '∞' })"
+    }
+  }
+  $was = Format-Engine $Provider $Model $Effort; $now = Format-Engine $np $nm $nf
+  if ($was -eq $now) { return }
+  $script:Provider = $np; $script:Model = $nm; $script:Effort = $nf
+  Write-Log "AI 엔진 바꿈: $was → $now"
+}
+$engNames = @{ gemini = 'Gemini'; cc = 'Claude'; claude = 'agy의 Claude' }   # claude = agy 안의 클로드 묶음(고를 수는 없고 Gemini 묶음이 바닥났을 때만)
+$limits = @{}          # 바닥난 묶음 → 풀리는 시각
+$autoNow = ''
+function Test-Limited([string]$p) { return [bool]($limits[$p] -and $limits[$p].AddSeconds($limitBuffer) -gt (Get-Date)) }
+# 이번 호출에 실제로 쓸 엔진. Gemini를 골랐는데 Gemini 묶음이 바닥나 있으면 agy의 Claude Sonnet(노력은 비슷하게).
+#   고른 엔진에서 다른 엔진(Gemini⇄Claude)으로는 저절로 넘어가지 않는다
+#   형식(문장) 검토는 같은 엔진의 가벼운 모델·낮음으로 고정
+function Get-UseEngine([bool]$proof) {
+  $e = @{ Provider = $Provider; Model = $Model; Effort = $Effort; Auto = $false }
+  if ($Provider -eq 'gemini' -and (Test-Limited 'gemini') -and -not (Test-Limited 'claude')) {
+    $lv = $(if ($Model -match '-(low|medium|high|xhigh)$') { $Matches[1] } else { 'medium' })
+    if ($lv -eq 'xhigh') { $lv = 'high' }
+    $e = @{ Provider = 'claude'; Model = 'sonnet'; Effort = $lv; Auto = $true }
+  }
+  if ($proof) { $e.Model = $(if ($e.Provider -eq 'gemini') { 'gemini-4-hydrogen-low' } else { 'sonnet' }); $e.Effort = 'low' }
+  return $e
+}
+function Save-EngineUse($e) {
+  if ($ProofIn -or $ChatIn) { return }
+  $until = $(if ($e.Auto) { $limits['gemini'].AddSeconds($limitBuffer).ToString('s') } else { '' })
+  $j = [ordered]@{ provider = $e.Provider; model = $e.Model; effort = $e.Effort; auto = $e.Auto; until = $until } | ConvertTo-Json -Compress
+  if ($j -eq $engineUsed) { return }
+  try { Write-Utf8 $engineUseFile $j; $script:engineUsed = $j } catch { }
+}
+function Start-ByEngine($g) {
+  $e = Get-UseEngine $g.Proof
+  if ($autoNow -and -not $e.Auto -and $Provider -eq 'gemini' -and -not (Test-Limited 'gemini') -and -not $ProofIn -and -not $ChatIn) { Write-Log 'Gemini 한도가 풀려 Gemini로 돌아감' }
+  $script:autoNow = $(if ($e.Auto) { $e.Provider } else { '' })
+  if (-not $g.Proof) { Save-EngineUse $e }
+  return Start-AgentOnce $g.Role $g.Text $g.Tools $e
+}
+
+# 검토 역할의 입력 끝에 붙이는 확인 (지침 0절 — 어떤 엔진·모델·노력이든 같다)
+$strictRoles = @('검토자.md', '문항검토자.md', '집필자_구조검토.md', '최종검토자.md', '해설검토자.md', '문장검토자.md')
+$strictNote = "`n`n# 출력하기 전 마지막 확인 (지침 0절 — 엔진·모델·노력과 상관없이 똑같이 지킨다)`n1. 처음부터 끝까지 한 문장·한 선지씩 실제로 대조했는가. 출력 형식의 표를 한 줄도 빠뜨리지 않았는가.`n2. 통과로 적은 항목마다 대조한 근거가 있는가. '없음'·'적절'로 넘긴 항목을 다시 본다.`n3. 실측의 '기준 초과'나 스스로 '다소 ~하다'고 적은 것을 봐주지 않았는가. 있으면 결함으로 올리고 판정을 고친다.`n4. 지적이 없으면 떨어뜨리려는 눈으로 한 번 더 읽는다. 그래도 없을 때만 통과시킨다."
+
+function Start-Agent([string]$roleFile, [string]$inputText, [string]$tools = '', [switch]$Proof) {
+  Sync-Engine
+  Sync-Area
   $inputText = Add-ChatOrders $roleFile $inputText
-  $job = Start-AgentOnce $roleFile $inputText $tools
-  $job.Again = @{ Role = $roleFile; Text = $inputText; Tools = $tools; Provider = $Provider; Model = $Model; Effort = $Effort }
+  if (-not $ChatIn -and $strictRoles -contains (Split-Path $roleFile -Leaf)) { $inputText += $strictNote }
+  $again = @{ Role = $roleFile; Text = $inputText; Tools = $tools; Proof = [bool]$Proof }
+  $job = Start-ByEngine $again
+  $job.Again = $again
   $job.LimitTries = 0
   [void]$script:liveJobs.Add($job)
   return $job
 }
-# 같은 역할·입력·엔진 설정으로 다시 부른다 (기다리던 쪽이 들고 있는 $job을 그대로 새 호출로 바꿔 끼움)
+# 같은 역할·입력으로 다시 부른다. 그사이 엔진을 바꿨으면 새 엔진으로 (기다리던 쪽이 들고 있는 $job을 그대로 새 호출로 바꿔 끼움)
 function Restart-Agent($job) {
-  $g = $job.Again; $saved = @($script:Provider, $script:Model, $script:Effort)
-  $script:Provider = $g.Provider; $script:Model = $g.Model; $script:Effort = $g.Effort
-  try { $n = Start-AgentOnce $g.Role $g.Text $g.Tools } finally { $script:Provider, $script:Model, $script:Effort = $saved }
+  Sync-Engine
+  $n = Start-ByEngine $job.Again
   foreach ($k in 'P', 'Out', 'Err', 'Sw', 'Provider') { $job[$k] = $n[$k] }
   $job.LimitTries++
 }
-# 끝난 호출의 실패 문구. 성공이면 ''. (뒤에 붙는 로그인 만료 예고는 실패 원인이 아니므로 뗀다)
-function Get-AgentFailure($job) {
-  $out = "$($job.Out.Result)".Trim(); $job.P.WaitForExit()
-  if ($job.P.ExitCode -eq 0 -and $out -and -not ($out.Length -lt 400 -and $out -match "^(You've|You have) (hit|reached) your .{0,40}limit")) { return '' }
-  return (("$out $("$($job.Err.Result)".Trim())" -replace '(?s)Warning: this sign-in can end.*$', '').Trim() + ' ')
+# ── Claude 토큰 기록 (12-24) ──
+#   Claude Code를 JSON 출력으로 불러 답과 함께 오는 사용량을 작업 폴더의 '토큰기록.csv'에 한 줄씩 남긴다. 토큰을 더 쓰지 않는다.
+$tokenFile = Join-Path $RunDir '토큰기록.csv'
+$tokenSum = [ordered]@{}
+# 호출의 답 글. Claude는 JSON에서 답(result)과 사용량을 꺼내고, JSON이 아니면 나온 글을 그대로 쓴다
+function Get-AgentText($job) {
+  $raw = "$($job.Out.Result)".Trim()
+  if ($job.Provider -ne 'cc') { return $raw }
+  if ([object]::ReferenceEquals($job.ParsedOf, $job.Out)) { return $job.Parsed }
+  $job.ParsedOf = $job.Out; $job.Parsed = $raw; $job.Usage = $null; $job.IsError = $false
+  if ($raw -match '^[\[{]') {
+    try {
+      $j = ConvertFrom-Json $raw
+      $x = @($j | ForEach-Object { $_ } | Where-Object { $_.type -eq 'result' }) | Select-Object -Last 1
+      if ($x) {
+        $job.Parsed = $(if ($x.result) { "$($x.result)".Trim() } elseif ($x.errors) { (@($x.errors) -join ' ') } else { '' })
+        $job.IsError = [bool]$x.is_error; $job.Usage = $x
+      }
+    } catch { }
+  }
+  return $job.Parsed
 }
-# 한도 문구면 풀리는 시각, 아니면 $null. 시각은 호출이 끝난 때를 기준으로 그다음에 오는 시각이다
-function Get-LimitReset([string]$msg, [DateTime]$at) {
+function Add-TokenLog($job) {
+  $x = $job.Usage; if (-not $x) { return }
+  $job.Usage = $null
+  try {
+    $in = 0; $cw = 0; $cr = 0; $out = 0; $model = ''; $top = -1
+    $mu = @(if ($x.modelUsage) { $x.modelUsage.PSObject.Properties })
+    if ($mu.Count) {
+      foreach ($p in $mu) {
+        $v = $p.Value; $in += [long]$v.inputTokens; $cw += [long]$v.cacheCreationInputTokens; $cr += [long]$v.cacheReadInputTokens; $out += [long]$v.outputTokens
+        if ([long]$v.outputTokens -gt $top) { $top = [long]$v.outputTokens; $model = $p.Name }
+      }
+    } else { $u = $x.usage; $in = [long]$u.input_tokens; $cw = [long]$u.cache_creation_input_tokens; $cr = [long]$u.cache_read_input_tokens; $out = [long]$u.output_tokens }
+    if (-not ($in + $cw + $cr + $out)) { return }   # 한도·로그인 오류처럼 쓰지 않은 호출
+    $leaf = Split-Path $job.Again.Role -Leaf
+    $who = $(if ($chatRoleOf[$leaf]) { $chatNames[$chatRoleOf[$leaf]] } else { $leaf -replace '\.md$', '' })
+    $ef = $(if ($job.Again.Proof) { 'low' } elseif ($Effort) { $Effort } else { '기본' })
+    if (-not $tokenSum[$who]) { $tokenSum[$who] = @(0, 0, 0) }
+    $tokenSum[$who][0]++; $tokenSum[$who][1] += $in + $cw + $cr; $tokenSum[$who][2] += $out
+    $row = "$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')),$who,$model,$ef,$in,$cw,$cr,$out,$([int]$job.Sw.Elapsed.TotalSeconds)`r`n"
+    # 화면의 [문장 검토]·채팅이 같은 때 쓸 수 있어 잠깐씩 다시 해 본다. 엑셀로 열려 있으면 이번 줄은 건너뛴다
+    for ($i = 0; $i -lt 5; $i++) {
+      try {
+        if (-not (Test-Path -LiteralPath $tokenFile)) { [IO.File]::WriteAllText($tokenFile, "시각,담당,모델,노력,새로 읽은 토큰,캐시에 저장한 토큰,캐시에서 읽은 토큰,쓴 토큰(생각 포함),걸린 초`r`n", (New-Object Text.UTF8Encoding $true)) }
+        [IO.File]::AppendAllText($tokenFile, $row, (New-Object Text.UTF8Encoding $false)); break
+      } catch { Start-Sleep -Milliseconds 200 }
+    }
+  } catch { }
+}
+function Write-TokenSummary {
+  if (-not $tokenSum -or -not $tokenSum.Count) { return }
+  $a = 0; $b = 0; $c = 0
+  foreach ($v in $tokenSum.Values) { $a += $v[0]; $b += $v[1]; $c += $v[2] }
+  $l = @($tokenSum.GetEnumerator() | Sort-Object { $_.Value[2] } -Descending | ForEach-Object { '{0} {1}번 {2:N0}/{3:N0}' -f $_.Key, $_.Value[0], $_.Value[1], $_.Value[2] })
+  Write-Log ("이번 실행의 Claude 토큰: {0}번 불러 읽음 {1:N0} · 씀 {2:N0} — 담당별(읽음/씀) {3}. 자세한 것은 토큰기록.csv" -f $a, $b, $c, ($l -join ' · '))
+  $tokenSum.Clear()
+}
+
+# 끝난 호출의 실패 문구. 성공이면 ''. 종료 코드가 0이어도 짧은 한도 문구만 나왔으면 실패로 본다
+$hardLimitRx = '(?i)usage limit reached|quota (?:exhausted|reached|exceeded)|exhausted your (?:capacity|quota)|(?:hit|reached) your .{0,40}limit'
+$softLimitRx = '(?i)RESOURCE_EXHAUSTED|\b429\b|rate.?limit|\bquota\b'
+function Get-AgentFailure($job) {
+  $out = Get-AgentText $job; $job.P.WaitForExit()
+  if ($job.P.ExitCode -eq 0 -and $out -and -not ($job.Provider -eq 'cc' -and $job.IsError) -and -not ($out.Length -lt 400 -and $out -match $hardLimitRx)) { return '' }
+  return ("$out $("$($job.Err.Result)".Trim())" -replace 'warning: --mode plan has no effect[^\r\n]*', '' -replace '(?s)Warning: this sign-in can end.*$', '').Trim() + ' '
+}
+# agy usage --json → @{ gemini = @{Left; Reset; Reset5}; claude = … }. 읽지 못하면 $null
+function Get-AgyUsage {
+  try {
+    $p = [Diagnostics.Process]::Start((New-AgyStart 'usage --json'))
+    $o = $p.StandardOutput.ReadToEndAsync(); $x = $p.StandardError.ReadToEndAsync(); $p.StandardInput.Close()
+    if (-not $p.WaitForExit(30000)) { $p.Kill(); return $null }
+    $t = $o.Result; $i = $t.IndexOf('{'); if ($i -lt 0) { return $null }
+    $u = @{}
+    foreach ($g in ($t.Substring($i) | ConvertFrom-Json).command.data.groups) {
+      $left = 1.0; $reset = $null; $r5 = $null
+      foreach ($b in $g.buckets) {
+        $rt = $null; if ($b.reset_time) { $rt = [DateTimeOffset]::Parse("$($b.reset_time)", [Globalization.CultureInfo]::InvariantCulture).LocalDateTime }
+        $f = $(if ($null -ne $b.remaining_fraction) { [double]$b.remaining_fraction } elseif ($rt) { 0.0 } else { 1.0 })
+        if ($f -lt $left) { $left = $f }
+        if ($f -le 0.01 -and $rt -and (-not $reset -or $rt -gt $reset)) { $reset = $rt }
+        if ("$($b.id)" -match '5h' -and $rt) { $r5 = $rt }
+      }
+      $u[$(if ("$($g.name)" -match 'Claude') { 'claude' } else { 'gemini' })] = @{ Left = $left; Reset = $reset; Reset5 = $r5 }
+    }
+    return $u
+  } catch { return $null }
+}
+# 한도 때문에 실패했으면 풀리는 시각, 아니면 $null
+#   실제 문구(12-23): error: Individual quota reached. … Resets in 3h46m23s. / AGY_ERROR: {… RESOURCE_EXHAUSTED (code 429) …}
+function Get-LimitReset([string]$eng, [string]$msg, [DateTime]$at) {
+  if ($eng -eq 'cc') { return Get-CcReset $msg $at }
+  $m = [regex]::Match($msg, '(?i)resets? in\s+(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+)\s*s)?')
+  if ($m.Success -and $msg -match $hardLimitRx) {
+    $x = 1..4 | ForEach-Object { if ($m.Groups[$_].Success) { [int]$m.Groups[$_].Value } else { 0 } }
+    if (($x | Measure-Object -Sum).Sum) { return $at.Add((New-Object TimeSpan $x[0], $x[1], $x[2], $x[3])) }
+  }
+  $hard = $msg -match $hardLimitRx; $soft = $msg -match $softLimitRx
+  $u = Get-AgyUsage; $g = $(if ($u) { $u[$eng] } else { $null })
+  if ($g -and $g.Reset) { return $g.Reset }                       # 남은 한도가 1% 이하
+  if ($hard) { return $(if ($g -and $g.Reset5) { $g.Reset5 } else { (Get-Date).AddHours(1) }) }
+  if ($soft -and -not $g) { return (Get-Date).AddMinutes(10) }
+  return $null                                                    # 분당 제한 같은 잠깐의 오류는 Test-FailRetry가 맡는다
+}
+# Claude Code의 한도 문구면 풀리는 시각, 아니면 $null. 시각은 호출이 끝난 때를 기준으로 그다음에 오는 시각이다
+function Get-CcReset([string]$msg, [DateTime]$at) {
   if ($msg -notmatch '(?i)\b(hit|reached) your\b.{0,40}\blimit|usage limit reached') { return $null }
   $m = [regex]::Match($msg, '(?i)resets?\s+(?:at\s+|on\s+)?(?:(?<mon>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(?<day>\d{1,2})(?:,?\s+at|,)?\s+)?(?<h>\d{1,2})(?::(?<mi>\d{2}))?\s*(?<ap>am|pm)')
   if (-not $m.Success) { return $at.AddHours(5) }
@@ -224,6 +427,8 @@ function Get-LimitReset([string]$msg, [DateTime]$at) {
   if ($t -lt $at.AddMinutes(-10)) { $t = $t.AddDays(1) }   # 막 지난 시각은 방금 풀린 것으로 본다
   return $t
 }
+function Get-OtherEngine { if ($Provider -eq 'cc') { 'gemini' } else { 'cc' } }
+function Get-LimitName { if ($Provider -eq 'cc') { 'Claude' } else { 'Gemini(agy)' } }
 function Format-Clock([DateTime]$t) {
   $h = $t.Hour % 12; if ($h -eq 0) { $h = 12 }
   $s = '{0} {1}:{2:D2}' -f $(if ($t.Hour -lt 12) { '오전' } else { '오후' }), $h, $t.Minute
@@ -237,11 +442,11 @@ function Set-KeepAwake([bool]$on) {
     [void][Dokseo.Power]::SetThreadExecutionState($(if ($on) { [uint32]2147483649 } else { [uint32]2147483648 }))
   } catch { }
 }
+# 한도가 풀릴 때까지 기다린다. 그사이 화면에서 엔진을 바꾸면 바로 돌아간다($true)
 function Wait-Limit([DateTime]$reset, [int]$try) {
+  $was = $Provider
   $until = $reset.AddSeconds($limitBuffer)
-  # 다시 불렀는데 곧바로 또 걸렸고 풀리는 시각은 이미 지났으면(서버 쪽 시차) 여유만큼 더 기다린다. 처음이면 바로 다시 부른다
-  if ($until -le (Get-Date)) { if ($try -le 1) { return }; $until = (Get-Date).AddSeconds($limitBuffer) }
-  Write-Log "클로드 사용 한도에 걸림 — $(Format-Clock $reset)에 풀림. $(Format-Clock $until)까지 기다렸다가 하던 단계를 자동으로 다시 함 ($try/$limitMaxTries)"
+  Write-Log "$(Get-LimitName) 사용 한도가 바닥남 — $(Format-Clock $reset)에 풀림. $(Format-Clock $until)까지 기다렸다가 하던 단계를 자동으로 다시 함 ($try/$limitMaxTries). 화면에서 AI 엔진을 $($engNames[(Get-OtherEngine)])로 바꾸면 바로 이어 함"
   Set-KeepAwake $true
   try {
     Write-Utf8 $limitFile "$($until.ToString('s'))|$($reset.ToString('s'))|$try"
@@ -251,6 +456,8 @@ function Wait-Limit([DateTime]$reset, [int]$try) {
         Stop-Run '사용자가 정지함 (한도 대기 중)' "정지 요청으로 한도 대기를 그만둠. (하던 단계는 '이어서 하기'로 진행)"
         exit 0
       }
+      Sync-Engine
+      if ($Provider -ne $was) { Write-Log "기다리지 않고 하던 단계부터 $($engNames[$Provider])로 이어 함"; return $true }
       Start-Sleep -Seconds 2
     }
   } finally {
@@ -258,6 +465,7 @@ function Wait-Limit([DateTime]$reset, [int]$try) {
     if (Test-Path -LiteralPath $limitFile) { Remove-Item -LiteralPath $limitFile -Force }
   }
   Write-Log '한도가 풀릴 시각이 지나 하던 단계를 다시 시작함'
+  return $false
 }
 
 # 회차 제한 없음(∞)이면 일시적인 호출 실패(통신 끊김·과부하 등)로 멈추지 않고 잠시 뒤 같은 호출을 다시 한다. 검토 모드·채팅·형식 검토는 제외
@@ -281,54 +489,168 @@ function Test-FailRetry($job, [string]$plain) {
   Restart-Agent $job; $job.LimitTries--
   return $true
 }
+function Test-Exited($job) { try { return $job.P.HasExited } catch { return $true } }
+# 같은 때 돌던 다른 호출도 실패해 끝나 있으면 함께 다시 부른다
+function Restart-Failed($job) {
+  foreach ($j in @($liveJobs)) {
+    if ([object]::ReferenceEquals($j, $job) -or -not (Test-Exited $j)) { continue }
+    if (Get-AgentFailure $j) { Restart-Agent $j; $j.LimitTries-- }
+  }
+}
 function Wait-Agent($job) {
   try {
     while ($true) {
       $fail = Get-AgentFailure $job; $job.Sw.Stop()
-      if (-not $fail) { return @{ Text = "$($job.Out.Result)".Trim(); Sec = [int]$job.Sw.Elapsed.TotalSeconds } }
-      $eng = if ($job.Provider) { $job.Provider } else { $Provider }
-      $plain = "$eng 호출 실패 (종료 코드 $($job.P.ExitCode)): $($fail.Trim())"
-      if ($eng -ne 'claude') { if ($fail -notmatch '(?i)login|log in|auth|quota|limit' -and (Test-FailRetry $job $plain)) { continue }; throw $plain }
-      $reset = Get-LimitReset $fail $job.P.ExitTime
+      Add-TokenLog $job
+      if (-not $fail) { return @{ Text = (Get-AgentText $job); Sec = [int]$job.Sw.Elapsed.TotalSeconds } }
+      $eng = $job.Provider; $name = $engNames[$eng]
+      $plain = "$name$(if ($eng -eq 'gemini') { '(agy)' } elseif ($eng -eq 'cc') { '(Claude Code)' }) 호출 실패 (종료 코드 $($job.P.ExitCode)): $($fail.Trim())"
+      # 실패한 사이에 사용자가 엔진을 바꿨거나 한도 때문에 이미 넘어갔으면 새 엔진으로 같은 단계를 다시 부른다
+      Sync-Engine
+      $now = (Get-UseEngine $job.Again.Proof).Provider
+      if ($now -ne $eng) {
+        if (-not $ProofIn -and -not $ChatIn) { Write-Log "$name 호출이 끝나지 못해 $($engNames[$now])로 같은 단계를 다시 함" }
+        Restart-Agent $job; $job.LimitTries--; continue
+      }
+      # 한도가 바닥나 있던 때의 실패인데 그사이 풀렸으면 바로 다시 부른다
+      if ($limits[$eng] -and -not (Test-Limited $eng) -and $job.P.ExitTime -lt $limits[$eng]) { Restart-Agent $job; continue }
+      if ($eng -eq 'cc' -and $fail -match '(?i)please run /login|not logged in|run claude auth login|oauth token|invalid authentication|invalid api key') {
+        throw "Claude Code에 로그인해야 합니다. 터미널에서 claude auth login 을 실행하거나 AI 엔진을 Gemini로 바꾼 뒤 [이어서 하기]를 누르세요. ($plain)"
+      }
+      if ($eng -ne 'cc' -and $fail -match '(?i)\b(not (logged|signed) in|please (log|sign) in|log ?in required|sign in again|unauthenticated|invalid_grant|run .{0,12}agy login)\b') {
+        throw "Antigravity(agy)에 다시 로그인해야 합니다. 터미널에서 agy login 을 실행한 뒤 [이어서 하기]를 누르세요. ($plain)"
+      }
+      $reset = Get-LimitReset $eng $fail $job.P.ExitTime
       if (-not $reset) {
-        if ($fail -match '(?i)please run /login|not logged in|run claude auth login|oauth token|invalid authentication|invalid api key') { throw "클로드에 다시 로그인해야 합니다. 터미널에서 claude auth login 을 실행한 뒤 [이어서 하기]를 누르세요. ($plain)" }
         if (Test-FailRetry $job $plain) { continue }
         throw $plain
       }
-      if ($ProofIn -or $ChatIn) { throw "클로드 사용 한도에 걸렸습니다. $(Format-Clock $reset) 이후에 다시 눌러 주세요." }
-      if (($reset - (Get-Date)).TotalHours -gt $limitMaxWait) { throw "클로드 사용 한도에 걸렸습니다. $(Format-Clock $reset)에 풀리므로 자동으로 기다리지 않았습니다. 그 뒤에 [이어서 하기]를 누르세요. ($($fail.Trim()))" }
-      if ($job.LimitTries -ge $limitMaxTries) { throw "클로드 사용 한도에 $($limitMaxTries + 1)번 잇달아 걸려 멈췄습니다. $(Format-Clock $reset) 이후에 [이어서 하기]를 누르세요. ($($fail.Trim()))" }
-      Wait-Limit $reset ($job.LimitTries + 1)
-      # 동시에 돌던 다른 호출도 한도에 걸려 끝나 있으면 함께 다시 시작한다
-      foreach ($j in @($liveJobs)) {
-        if ([object]::ReferenceEquals($j, $job) -or -not $j.P.HasExited -or $j.Provider -ne 'claude' -or $j.LimitTries -ge $limitMaxTries) { continue }
-        $f = Get-AgentFailure $j; if (-not $f) { continue }
-        $r = Get-LimitReset $f $j.P.ExitTime
-        if ($r -and $r.AddSeconds($limitBuffer) -le (Get-Date)) { Restart-Agent $j }
+      if ($reset -lt (Get-Date)) { $reset = Get-Date }
+      $script:limits[$eng] = $reset
+      $next = (Get-UseEngine $job.Again.Proof).Provider
+      if (-not (Test-Limited $next)) {
+        if (-not $ProofIn -and -not $ChatIn) { Write-Log "$name 사용 한도가 바닥남($(Format-Clock $reset)에 풀림) — 하던 단계부터 $($engNames[$next])로 이어 함" }
+        Restart-Failed $job; Restart-Agent $job; $job.LimitTries--; continue
       }
-      Restart-Agent $job
+      # 고른 엔진이 바닥남: 풀리는 시각까지 기다린다(그사이 엔진을 바꾸면 바로 이어 함)
+      $first = $limits[$Provider]; if ($Provider -eq 'gemini' -and $limits['claude'] -lt $first) { $first = $limits['claude'] }
+      $n = Get-LimitName; $o = $engNames[(Get-OtherEngine)]
+      if ($ProofIn -or $ChatIn) { throw "$n 사용 한도가 바닥났습니다. $(Format-Clock $first) 이후에 다시 누르거나, AI 엔진을 ${o}로 바꿔 다시 눌러 주세요." }
+      $how = "그 뒤에 [이어서 하기]를 누르거나, AI 엔진을 ${o}로 바꾸고 [이어서 하기]를 누르세요. ($($fail.Trim()))"
+      if (($first - (Get-Date)).TotalHours -gt $limitMaxWait) { throw "$n 사용 한도가 바닥났습니다. $(Format-Clock $first)에 풀리므로 자동으로 기다리지 않았습니다. $how" }
+      if ($job.LimitTries -ge $limitMaxTries) { throw "$n 사용 한도에 $($limitMaxTries + 1)번 잇달아 걸려 멈췄습니다. $(Format-Clock $first)에 풀립니다. $how" }
+      $sw = Wait-Limit $first ($job.LimitTries + 1)
+      Restart-Failed $job; Restart-Agent $job; if ($sw) { $job.LimitTries = 0 }
     }
   } finally { $script:liveJobs.Remove($job) }
+}
+
+# ── 검토가 끝까지 되었는지 확인 (12-23) ──
+#   엔진·모델에 따라 점검표를 비우거나 근거 없이 통과시키는 일이 있어, 빠진 것이 있으면 이유를 붙여 같은 검토를 다시 시킨다(두 번까지)
+function Get-TableRows([string]$t, [string]$head) {
+  @($t -split "`n" | Where-Object { $_ -match '^\s*\|' -and $_ -notmatch '^\s*\|[\s:\-|]+$' -and $_ -notmatch "^\s*\|\s*\**($head)" })
+}
+function Get-Squeezed([string]$t) { $t -replace '[\s"\u0027\u2018\u2019\u201C\u201D「」『』*<>]', '' }
+function Get-ReviewGaps([string]$kind, [string]$rev, [string]$text, [int]$n, [bool]$hasSample) {
+  $gaps = @(); $v = Get-Verdict $rev
+  if ($v -eq '판정 불명') { $gaps += "1절에 판정 줄(- **Status**: ``REVISE`` 또는 ``APPROVE``)이 없다" }
+  $crit = @(Get-TableRows (Get-Section $rev $(if ($kind -eq '문항') { '3' } else { '2' })) '검토 영역' | Where-Object { $_ -match '^\s*\|\s*\**\s*[1-7]\s*[.．]' -and $_ -match 'PASS|FAIL' })
+  if ($crit.Count -lt 7) { $gaps += "7대 기준 점검표에서 판정(PASS/FAIL)이 적힌 기준이 $($crit.Count)개뿐이다(7개 모두 필요)" }
+  if ($v -eq 'APPROVE') {
+    if (@($crit | Where-Object { $_ -match '\|\s*[\*`]*FAIL' }).Count) { $gaps += '점검표에 FAIL이 있는데 판정이 APPROVE다' }
+    if ((Get-MustFixCount $rev) -gt 0) { $gaps += 'Must-Fix가 있는데 판정이 APPROVE다' }
+  }
+  if ($kind -eq '문항') {
+    $lv = @(Get-TableRows (Get-Section $rev '3') '문항' | Where-Object { $_ -match '^\s*\|\s*\**\s*\d+\s*번?\**\s*\|' }).Count
+    if ($lv -lt $n) { $gaps += "'문항별 난도 감사' 표가 ${lv}줄이다(문항 ${n}개 모두 필요)" }
+    $full = @(Get-TableRows (Get-Section $rev '8') '문항' | Where-Object { @($_.Trim().Trim('|') -split '\|' | Where-Object { $_.Trim().Length -ge 1 }).Count -ge 6 }).Count
+    if ($full -lt $n) { $gaps += "8절 '선지별 재확인' 표에서 선지 ①~⑤가 모두 채워진 문항이 ${full}개다(문항 ${n}개 모두 필요)" }
+  } else {
+    $s3 = Get-Section $rev '3'; $need = $(if ($hasSample) { 2 * $n } else { $n })
+    $rows = @(Get-TableRows $s3 '문단').Count
+    if ($rows -lt $need) { $gaps += "3절의 문단별 표(샘플 구조 대조표·밀도 감사)가 모두 ${rows}줄이다(문단 ${n}개를 표마다 한 줄씩, ${need}줄 필요)" }
+    if ($v -eq 'APPROVE') {
+      $src = Get-Squeezed $text; $ok = @{}
+      foreach ($m in [regex]::Matches((Get-Section $rev '9'), '["\u201C「]([^"\u201D」\r\n|]{6,})["\u201D」]')) {
+        $parts = @($m.Groups[1].Value -split '…|\.{3}' | ForEach-Object { Get-Squeezed $_ } | Where-Object { $_.Length -ge 4 })
+        if ($parts.Count -and -not @($parts | Where-Object { -not $src.Contains($_) }).Count) { $ok[$parts[0]] = 1 }
+      }
+      $q = [Math]::Min(3, $n)
+      if ($ok.Count -lt $q) { $gaps += "9절 '승인 전 재확인'에 지문에 실제로 있는 인용이 $($ok.Count)개다(서로 다른 곳 ${q}개 이상 필요)" }
+    }
+  }
+  return ,$gaps
+}
+function Confirm-Review($r, [string]$kind, [string]$role, [string]$in, [string]$text, [string]$label) {
+  if ($kind -eq '문항') { $n = Get-ItemTotal $text } else { $q = Get-FitParas $text; $n = $q.Count }
+  $hasSample = $in -notmatch '\(제공되지 않음'
+  for ($i = 1; $i -le 3; $i++) {
+    $gaps = Get-ReviewGaps $kind $r.Text $text $n $hasSample
+    if (-not $gaps.Count) { break }
+    if ($i -eq 3 -or (Test-Path -LiteralPath $stopFile)) { Write-Log "$label 검토에 아직 빠진 것이 있음 — $($gaps -join ' / ')"; break }
+    Write-Log "$label 검토가 덜 됨 — $($gaps -join ' / '). 같은 검토를 다시 시킴 ($i/2)"
+    $more = "$in`n`n# 방금 낸 검토의 반려 (스크립트 — 최우선)`n당신이 방금 낸 아래 검토는 다음이 빠져 받아들이지 않았다.`n- $($gaps -join "`n- ")`n`n표의 칸만 채우지 말고 빠진 부분을 실제로 대조한 뒤, 출력 형식대로 검토 전체를 처음부터 다시 낸다. 타당한 지적은 그대로 두고, 대조하다 새로 찾은 결함을 더하며, 판정을 그에 맞춘다.`n`n## 방금 낸 검토`n$($r.Text)"
+    $x = Invoke-Agent (Get-RolePath $role) $more
+    $r = @{ Text = $x.Text; Sec = $r.Sec + $x.Sec }
+  }
+  return $r
 }
 
 function Invoke-Agent([string]$roleFile, [string]$inputText, [string]$tools = '') {
   return Wait-Agent (Start-Agent $roleFile $inputText $tools)
 }
 
-# 형식(문장) 검토는 고른 엔진·모델·노력과 상관없이 Claude Sonnet·노력 낮음으로 고정한다(사용자 지정 12-16).
-function Start-ProofAgent([string]$inputText) {
-  $saved = @($script:Provider, $script:Model, $script:Effort)
-  $script:Provider = 'claude'; $script:Model = 'sonnet'; $script:Effort = 'low'
-  try {
-    if (-not $claude) { throw 'Claude Code CLI(claude)를 찾지 못했습니다. 형식 검토는 Claude Sonnet으로 돌립니다 — Install.cmd로 설치하고 로그인해 주세요.' }
-    return Start-Agent (Get-RolePath '문장검토자.md') $inputText
-  } finally { $script:Provider, $script:Model, $script:Effort = $saved }
-}
+function Start-ProofAgent([string]$inputText) { return Start-Agent (Get-RolePath '문장검토자.md') $inputText '' -Proof }
 
 # '### n.' 제목 아래 구역을 꺼낸다 (다음 '### 숫자.' 제목 전까지)
 function Get-Section([string]$text, [string]$num) {
   $m = [regex]::Match($text, "(?s)(?<![^\n])[ \t]*###\s*$num\.[^\r\n]*\r?\n(.*?)(?=\r?\n###\s*\d+\.|\z)")
   if ($m.Success) { return ($m.Groups[1].Value -replace '(?m)^```.*$', '').Trim() } else { return '' }
+}
+
+# ── 에이전트마다 맡은 일에 필요한 것만 준다 (사용자 지정 12-24: 이번 판만 읽고 그것만 검토하게, 토큰 절약) ──
+#   검토자: 이번 판 본문 + 기준. 직전 검토는 지적 목록만(시켜서 고친 곳을 되돌리라고 하지 않게), 제작자의 자가 점검·해설은 빼고 반론만.
+#   제작자: 직전 판 + 고칠 것. 확인용 표와 지난 개정 로그는 뺀다.
+# '### N.' 구역 가운데 고른 것만. 구역을 하나라도 찾지 못하면(형식이 다르면) 통째로 준다
+function Select-Parts([string]$text, [string[]]$nums) {
+  if (-not $text) { return '' }
+  $t = $text -replace "`r`n", "`n"; $out = @()
+  foreach ($n in $nums) {
+    $m = [regex]::Match($t, "(?ms)^[ \t]*###\s*$n\..*?(?=^[ \t]*###\s*\d+\.|\z)")
+    if (-not $m.Success) { return $text }
+    $out += $m.Value.Trim()
+  }
+  return ($out -join "`n`n")
+}
+# 역할 지침(.md)에서 '## N.' 구역만
+function Select-Guide([string]$text, [string[]]$nums) {
+  $t = $text -replace "`r`n", "`n"; $out = @()
+  foreach ($n in $nums) {
+    $m = [regex]::Match($t, "(?ms)^##\s*$n\..*?(?=^##\s|\z)")
+    if (-not $m.Success) { return $text }
+    $out += ($m.Value.Trim() -replace '\n+---\s*$', '')
+  }
+  return ($out -join "`n`n")
+}
+function Limit-Text([string]$s, [int]$n) { $s = ($s -replace '\s+', ' ').Trim(); if ($s.Length -gt $n) { $s.Substring(0, $n) + '…' } else { $s } }
+# 직전 검토에서 지적 목록만: 지적마다 위치·유형·문제·방향을 한 줄씩 짧게
+function Get-PrevNotes([string]$review, [string]$num) {
+  if (-not $review) { return '(없음 — 첫 검토)' }
+  $sec = (Get-Section $review $num) -replace "`r`n", "`n"
+  if (-not $sec) { return $review }
+  $out = @()
+  foreach ($line in ($sec -split "`n")) {
+    if ($line -match '^\s{0,2}\d+\.\s') { $out += Limit-Text $line 220 }
+    elseif ($out.Count -and $line -match '^\s{1,4}[-*]\s') { $out += '   ' + (Limit-Text $line 160) }
+    elseif ($out.Count -and $line.Trim() -and $out[-1] -match '[:：]\**$') { $out[-1] = '   ' * [int]($out[-1] -match '^\s') + (Limit-Text "$($out[-1]) $($line -replace '^\s*[-*]\s', '')" 160) }   # 내용이 다음 줄에 있는 지적
+  }
+  if (-not $out.Count) { return $(if ($sec.Length -lt 400) { $sec } else { $review }) }
+  return ($out -join "`n")
+}
+# 개정 로그에서 제작자의 반론·소명만
+function Get-Rebuttal([string]$text, [string]$num) {
+  $l = @((Get-Section $text $num) -split "`r?`n" | Where-Object { $_ -match '\[?반론|소명' -and $_ -notmatch '(반론|소명)[^가-힣]{0,6}(없음|해당 없음)' })
+  if ($l.Count) { return ($l -join "`n") } else { return '(없음)' }
 }
 
 # 지문 본문의 실제 글자 수: 공백 포함, 줄바꿈 제외
@@ -452,7 +774,8 @@ function Measure-PassageFit([string]$passage, [string]$sampleText, [string]$loos
           continue
         }
         $ratio = $b.Len / [Math]::Max(1, $a.Len); $flag = @()
-        if ($ratio -lt 0.7 -or $ratio -gt 1.3) { $warn++; $flag += '분량'; $warnNotes += "$no 글자 수 $($b.Len)자 — 샘플 $($a.Len)자의 $('{0:0.00}' -f $ratio)배(샘플 문단의 전개 단계가 빠지거나 더해졌는지 확인)" }
+        if (-not $loose -and ($ratio -lt 0.6 -or $ratio -gt 1.5) -and [Math]::Abs($b.Len - $a.Len) -gt 100) { $must++; $flag += '**분량 기준 초과**'; $mustNotes += "$no 글자 수 $($b.Len)자 — 샘플 $($a.Len)자의 $('{0:0.00}' -f $ratio)배(0.60~1.50배 안이어야 한다)" }
+        elseif ($ratio -lt 0.7 -or $ratio -gt 1.3) { $warn++; $flag += '분량'; $warnNotes += "$no 글자 수 $($b.Len)자 — 샘플 $($a.Len)자의 $('{0:0.00}' -f $ratio)배(샘플 문단의 전개 단계가 빠지거나 더해졌는지 확인)" }
         $d = $b.S.Count - $a.S.Count
         if ([Math]::Abs($d) -ge 3) { $warn++; $flag += '문장 수'; $warnNotes += "$no 문장 $($b.S.Count)개 — 샘플 $($a.S.Count)개(되풀이·부연 문장이 더해졌거나 전개 단계가 빠졌는지 확인)" }
         $turn = "$(if ($a.Turn) { '전환' } else { '-' })/$(if ($b.Turn) { '전환' } else { '-' })"
@@ -463,6 +786,7 @@ function Measure-PassageFit([string]$passage, [string]$sampleText, [string]$loos
     $tr = $pLen / [Math]::Max(1, $sLen)
     $totLine = "- 전체: 샘플 $('{0:N0}' -f $sLen)자 · 문장 ${sSent}개(평균 ${sAvg}자) / 지문 $('{0:N0}' -f $pLen)자 · 문장 ${pSent}개(평균 ${pAvg}자) — 글자 수 $('{0:0.00}' -f $tr)배"
     if (-not $sameG) { $totLine += ' (대조 안 함)' }
+    elseif (-not $loose -and ($tr -lt 0.8 -or $tr -gt 1.2)) { $must++; $mustNotes += "전체 글자 수 $('{0:N0}' -f $pLen)자 — 샘플의 $('{0:0.00}' -f $tr)배(샘플과 얼추 비슷하게 $('{0:N0}' -f [int]($sLen * 0.8))~$('{0:N0}' -f [int]($sLen * 1.2))자 안이어야 한다)"; $totLine += ' → **기준 초과**' }
     elseif ($tr -lt 0.85 -or $tr -gt 1.15) { $warn++; $warnNotes += "전체 글자 수 $('{0:0.00}' -f $tr)배"; $totLine += ' → 주의' } else { $totLine += ' → 통과' }
     $lines += $totLine
     $sRest = [regex]::Matches($sAll, $fitRestRx).Count; $sEx = [regex]::Matches($sAll, $fitExRx).Count
@@ -479,9 +803,9 @@ function Measure-PassageFit([string]$passage, [string]$sampleText, [string]$loos
   $lines += $exLine
   $table = if ($rows.Count) { "| 문단 | 샘플 글자 | 지문 글자 | 비율 | 샘플 문장 | 지문 문장 | 전환 접속어(샘플/지문) | 판정 |`n| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |`n" + ($rows -join "`n") + "`n`n" } else { '' }
   $text = @"
-- 기준 초과(승인 보류): (가)·(나)별 문단 수가 샘플과 다름 / 되풀이·정리 연결어가 max(샘플 개수, 1)개보다 많음.
-- 주의(검토자가 판단): 문단 글자 수 0.70~1.30배 밖 / 전체 글자 수 0.85~1.15배 밖 / 문단 문장 수 차이 3개 이상 / 전환 접속어 자리가 샘플과 다름 / 예시 표현이 샘플보다 많음. 분량·문장 수가 조금 다른 것은 결함이 아니다. 차이가 클 때는 샘플 문단의 전개 단계가 빠지거나 더해진 신호인지만 본다.
-- 참고: 평가원 기출 39세트의 되풀이·정리 연결어는 지문당 중앙값 0개(90%가 1개 이하)다.$(if ($loose) { "`n- 완화: $loose — 문단 수 대조는 '주의'로만 센다(되풀이·정리 연결어는 그대로 기준)." })
+- 기준 초과(승인 보류): 전체 글자 수가 샘플의 0.80~1.20배 밖 / 문단 글자 수가 샘플 문단의 0.60~1.50배 밖(100자 넘게 차이) / (가)·(나)별 문단 수가 샘플과 다름 / 되풀이·정리 연결어가 max(샘플 개수, 1)개보다 많음.
+- 주의(검토자가 판단): 문단 글자 수 0.70~1.30배 밖 / 전체 글자 수 0.85~1.15배 밖 / 문단 문장 수 차이 3개 이상 / 전환 접속어 자리가 샘플과 다름 / 예시 표현이 샘플보다 많음. 기준 초과가 아닌 작은 분량·문장 수 차이는 결함이 아니다. '주의'일 때는 샘플 문단의 전개 단계가 빠지거나 더해진 신호인지만 본다.
+- 참고: 평가원 기출 39세트의 되풀이·정리 연결어는 지문당 중앙값 0개(90%가 1개 이하)다.$(if ($loose) { "`n- 완화: $loose — 문단 수·분량 대조는 '주의'로만 센다(되풀이·정리 연결어는 그대로 기준)." })
 
 $table$($lines -join "`n")
 - 결과: 기준 초과 ${must}건$(if ($must) { " — " + ($mustNotes -join ' / ') }) · 주의 ${warn}건$(if ($warn) { " — " + ($warnNotes -join ' / ') })
@@ -641,11 +965,11 @@ $($rows -join "`n")
 #   형식: - ⓐ | 찾을 구절: 「…」 | 표지 대상: 「…」
 function Apply-Markers([string]$passage, [string]$itemOut) {
   $sec = Get-Section $itemOut '1'
-  $ms = [regex]::Matches($sec, '([ⓐ-ⓩ㉠-㉯])\s*\|\s*찾을\s*구절\s*[:：]\s*「([^」]+)」\s*\|\s*표지\s*대상\s*[:：]\s*「([^」]+)」')
+  $ms = [regex]::Matches($sec, '([ⓐ-ⓩ㉠-㉯▣])\s*\|\s*찾을\s*구절\s*[:：]\s*「([^」]+)」\s*\|\s*표지\s*대상\s*[:：]\s*「([^」]+)」')
   $p = $passage; $log = @()
   foreach ($m in $ms) {
     $mk = $m.Groups[1].Value; $phrase = $m.Groups[2].Value; $target = $m.Groups[3].Value
-    if ($p.Contains("$mk<")) { $log += "${mk}: 이미 지문에 있음(건너뜀)"; continue }
+    if ($p.Contains($(if ($mk -eq '▣') { "▣<$target>" } else { "$mk<" }))) { $log += "${mk}: 이미 지문에 있음(건너뜀)"; continue }
     $i = $p.IndexOf($phrase)
     if ($i -lt 0) { $log += "${mk}: 실패 — 찾을 구절 「$phrase」을 지문에서 찾지 못함"; continue }
     if ($p.IndexOf($phrase, $i + 1) -ge 0) { $log += "${mk}: 실패 — 찾을 구절 「$phrase」이 지문에 여러 번 나옴(더 길게 지정 필요)"; continue }
@@ -656,6 +980,7 @@ function Apply-Markers([string]$passage, [string]$itemOut) {
     $log += "${mk}: 「$target」에 표지 반영"
   }
   if ($ms.Count -eq 0) { $log = @('추가 표지 제안 없음') }
+  $bx = Add-PassageBoxes $p (Get-Section $itemOut '2'); $p = $bx.Text; $log += $bx.Log   # 발문이 묻는 표현의 첫 자리에 네모(rewind.ps1)
   return @{ Text = $p; Log = ($log -join "`n") }
 }
 
@@ -679,6 +1004,274 @@ function Get-ViewParts([string]$t) {
 }
 function Get-ItemTotal([string]$items) { @((Get-Norm $items) -split "`n" | Where-Object { $_ -match '^\s*\**\s*\d{1,2}\s*[.．]\s*\S' -and $_ -match '[?？]' }).Count }
 function Test-UserVersion([string]$text) { return $text -match '^\s*## \[사용자 직접 수정' }
+
+# ── 고친 부분만 받아 앞 판에 되붙이기 (12-24, 토큰 절약) ──
+#   제작자는 고치지 않은 문항·문단·표 줄에 '(그대로)'만 쓰고, 스크립트가 앞 판의 글자를 그대로 넣어 전체를 만든다.
+#   저장되는 …-제작.md·…-집필.md는 늘 전체이므로 검토·추출·화면은 전과 같다. 되붙이지 못한 곳이 있으면 전체를 다시 받는다.
+$keepRx = '[\(（]\s*(?:이하\s*)?(?:전체\s*)?그대로\s*[\)）]'
+function Split-Sections([string]$t) {
+  $o = [ordered]@{ head = '' }; $t = $t -replace "`r`n", "`n"
+  $ms = [regex]::Matches($t, '(?m)^[ \t]*###\s*(\d+)\.[^\n]*(?:\n|\z)')
+  $o.head = $(if ($ms.Count) { $t.Substring(0, $ms[0].Index) } else { $t })
+  for ($i = 0; $i -lt $ms.Count; $i++) {
+    $s = $ms[$i].Index + $ms[$i].Length; $e = $(if ($i + 1 -lt $ms.Count) { $ms[$i + 1].Index } else { $t.Length })
+    $o["s$($ms[$i].Groups[1].Value)"] = @{ H = $ms[$i].Value.TrimEnd(); B = $t.Substring($s, $e - $s).Trim("`n") }
+  }
+  return $o
+}
+# 글을 머리 줄(정규식 $rx, 1번 묶음이 이름)마다 잘라 [{K, T}]. 머리 앞의 글은 K=''
+function Split-Blocks([string]$t, [string]$rx) {
+  $out = @(); $k = ''; $buf = @()
+  foreach ($l in ($t -split "`n")) {
+    $m = [regex]::Match($l, $rx)
+    if ($m.Success) { if ($buf.Count) { $out += [pscustomobject]@{ K = $k; T = ($buf -join "`n") } }; $k = $m.Groups[1].Value.Trim(); $buf = @($l) }
+    else { $buf += $l }
+  }
+  if ($buf.Count) { $out += [pscustomobject]@{ K = $k; T = ($buf -join "`n") } }
+  return ,$out
+}
+function Find-Block($blocks, [string]$k) { foreach ($b in $blocks) { if ($b.K -eq $k) { return $b.T } }; return $null }
+function Get-RowKey([string]$l) { if ($l -match '^\s*\|\s*([^|]*?)\s*\|') { ($Matches[1] -replace '[\s*`]', '') -replace '번$', '' } else { '' } }
+# 표 줄 '| 이름 | (그대로) |'과 딸린 항목 '- ③ (그대로)'를 앞 판의 같은 이름 줄로
+function Merge-Lines([string]$new, [string]$old, $st) {
+  if ($new -notmatch $keepRx) { return $new }
+  $ol = $old -split "`n"; $used = @{}
+  $r = foreach ($l in ($new -split "`n")) {
+    $hit = $null
+    if ($l -match "^\s*\|[^|]*\|\s*\**$keepRx\**\s*(\|.*)?$") {
+      $k = Get-RowKey $l; $c = @($ol | Where-Object { $_ -match '^\s*\|' -and (Get-RowKey $_) -eq $k }); if ($k -and $c.Count -eq 1) { $hit = $c[0] }
+    } elseif ($l -match "^\s*[-*]\s*(\**[①-⑩]\**)\s*[:：]?\s*$keepRx\s*$") {
+      $k = $Matches[1] -replace '\*', ''; $c = @($ol | Where-Object { $_ -match "^\s*[-*]\s*\**$k" }); $u = [int]$used[$k]; if ($c.Count -eq 1 -or @($new -split "`n" | Where-Object { $_ -match "^\s*[-*]\s*\**$k" }).Count -eq $c.Count) { $hit = $c[$u]; $used[$k] = $u + 1 }   # 같은 선지의 줄이 여럿이면 차례대로
+    }
+    if ($null -ne $hit) { $st.N++; $st.Chars += [Math]::Max(0, $hit.Length - $l.Length); $hit } else { $l }
+  }
+  return ($r -join "`n")
+}
+# '- **이름**: (그대로)' 묶음은 통째로, 나머지 묶음은 줄 단위로
+$labelRx = '^[-*]\s*\*\*([^*]+?)\s*[:：]?\*\*'
+function Merge-Labels([string]$new, [string]$old, $st) {
+  if ($new -notmatch $keepRx) { return $new }
+  $ob = Split-Blocks $old $labelRx; $r = @()
+  foreach ($b in (Split-Blocks $new $labelRx)) {
+    $o = Find-Block $ob $b.K
+    if ($b.K -and $o -and ($b.T.Trim() -match "^[-*]\s*\*\*[^*]+\*\*\s*[:：]?\s*$keepRx\s*$")) { $st.N++; $st.Chars += [Math]::Max(0, $o.Length - $b.T.Length); $r += $o.TrimEnd() + $(if ($b.T -match "\n\s*$") { "`n" } else { '' }) }
+    else { $r += Merge-Lines $b.T $(if ($o) { $o } else { '' }) $st }
+  }
+  return ($r -join "`n")
+}
+$itemHeadRx = "^\s*\**\s*(\d{1,2})\s*[.．]\s*(?=.*[?？]|\s*\**$keepRx)"
+function Split-ItemParts([string]$t) {   # 문항 하나 → 보기 묶음과 선지 줄
+  $o = @{ '보기' = '' }; $in = $false; $cur = ''
+  foreach ($l in ($t -split "`n")) {
+    if ($l -match '^\s*([①-⑤])') { $in = $false; $cur = $Matches[1]; $o[$cur] = $l; continue }
+    if ($l -match '^\s*[<〈]\s*보\s*기\s*[>〉]') { $in = $true; $cur = ''; $o['보기'] = $l; continue }
+    if ($in) { $o['보기'] += "`n$l" } elseif ($cur -and $l.Trim()) { $o[$cur] += "`n$l" }
+  }
+  $o['보기'] = $o['보기'].TrimEnd(); return $o
+}
+function Merge-Items([string]$prev, [string]$new, [int]$target) {
+  $st = @{ N = 0; Chars = 0 }; $bad = @()
+  $p = Split-Sections $prev; $n = Split-Sections $new
+  foreach ($k in 's1', 's2') { if (-not $n[$k]) { return @{ Text = $new; Bad = @("'### $($k.Substring(1)).' 구역이 없다"); N = 0; Chars = 0 } } }
+  $n.s1.B = Merge-Labels $n.s1.B $p.s1.B $st
+  $ob = Split-Blocks $p.s2.B $itemHeadRx; $nb = Split-Blocks $n.s2.B $itemHeadRx
+  $have = @{}; $kept = @{}; $parts = [ordered]@{}
+  foreach ($b in $nb) {
+    if (-not $b.K) { if ($b.T.Trim()) { $bad += "문항 본문 첫머리를 읽지 못함(「$(Limit-Text $b.T 30)」)" }; continue }
+    $o = Find-Block $ob $b.K; $have[$b.K] = 1
+    if ($b.T.Trim() -match "^\**\s*\d{1,2}\s*[.．]\s*\**\s*$keepRx\s*\**\s*$") {
+      if ($o) { $parts[$b.K] = $o.Trim("`n", ' '); $kept[$b.K] = 1; $st.N++; $st.Chars += $o.Length } else { $bad += "$($b.K)번 문항은 앞 판에 없는데 '(그대로)'로 적음" }
+      continue
+    }
+    $t = $b.T.Trim("`n", ' ')
+    if ($t -match $keepRx) {
+      $op = Split-ItemParts "$o"
+      $t = (@($t -split "`n" | ForEach-Object {
+        $l = $_; $k = ''
+        if ($l -match "^\s*([①-⑤])\s*$keepRx\s*$") { $k = $Matches[1] } elseif ($l -match "^\s*[<〈]\s*보\s*기\s*[>〉]\s*$keepRx\s*$") { $k = '보기' }
+        if ($k -and $op[$k]) { $st.N++; $st.Chars += $op[$k].Length; $op[$k] } else { $l }
+      }) -join "`n")
+    }
+    foreach ($c in '①', '②', '③', '④', '⑤') { if ($t -notmatch $c -or [regex]::Matches($t, "(?m)^\s*$c").Count -gt 1) { $bad += "$($b.K)번 문항의 선지 $c 가 없거나 둘 이상이다"; break } }
+    $parts[$b.K] = $t
+  }
+  # 문항 수가 정해져 있는데 빠뜨린 문항은 고치지 않은 것으로 보고 앞 판을 넣는다
+  $on = @($ob | Where-Object { $_.K })
+  if ($target -gt 0 -and $on.Count -eq $target) { foreach ($b in $on) { if (-not $have[$b.K]) { $parts[$b.K] = $b.T.Trim("`n", ' '); $kept[$b.K] = 1; $st.N++; $st.Chars += $b.T.Length } } }
+  $keys = @($parts.Keys | Sort-Object { [int]$_ }); $n.s2.B = (@($keys | ForEach-Object { $parts[$_] }) -join "`n`n")
+  # 3절: 문항별 근거표·해설
+  if ($p.s3) {
+    if (-not $n.s3) { $n.s3 = @{ H = $p.s3.H; B = '' } }
+    $hrx = '^####\s*\[?\s*(\d{1,2})\s*번'; $om = Split-Blocks $p.s3.B $hrx; $nm = Split-Blocks $n.s3.B $hrx; $m3 = @{}
+    foreach ($b in $nm) {
+      if (-not $b.K) { continue }
+      $o = Find-Block $om $b.K; $lines = @($b.T -split "`n" | Where-Object { $_.Trim() })
+      if ($o -and (($lines.Count -eq 1 -and $kept[$b.K]) -or ($lines.Count -le 2 -and $lines[-1] -match "$keepRx\s*$" -and $lines[-1] -notmatch '^\s*(\||[-*]\s)'))) { $m3[$b.K] = $o.Trim("`n", ' '); $st.N++; $st.Chars += $o.Length }
+      elseif ($lines.Count -eq 1) { $bad += "$($b.K)번 문항의 근거 매핑표가 비어 있다" }
+      else { $m3[$b.K] = (Merge-Labels $b.T $(if ($o) { $o } else { '' }) $st).Trim("`n", ' ') }
+    }
+    foreach ($k in $keys) {
+      if ($m3[$k]) { continue }
+      $o = Find-Block $om $k
+      if ($o -and $kept[$k]) { $m3[$k] = $o.Trim("`n", ' '); $st.N++; $st.Chars += $o.Length } else { $bad += "고친 $($k)번 문항의 근거 매핑표가 없다" }
+    }
+    $n.s3.B = (@($keys | Where-Object { $m3[$_] } | ForEach-Object { $m3[$_] }) -join "`n`n")
+  }
+  # 그대로 둔 문항의 정답이 총괄표에서 바뀌었으면 받지 않는다
+  $pa = Get-AnswerMap (Get-Answers $prev); $text = Join-Sections $n; $na = Get-AnswerMap (Get-Answers $text)
+  if (-not $na.Count) { $bad += "1절 '문항 구성 및 정답 분포' 줄을 읽지 못함" }
+  foreach ($k in $kept.Keys) { if ($pa[[int]$k] -and $na[[int]$k] -and $pa[[int]$k] -ne $na[[int]$k]) { $bad += "$($k)번 문항은 그대로인데 정답이 $($pa[[int]$k])에서 $($na[[int]$k])로 바뀜" } }
+  $bad += Get-KeepLeft $n @('s1', 's2', 's3')
+  return @{ Text = $text; Bad = @($bad); N = $st.N; Chars = $st.Chars }
+}
+function Join-Sections($o) {
+  $r = @(); if ("$($o.head)".Trim()) { $r += "$($o.head)".Trim() }
+  foreach ($k in $o.Keys) { if ($k -ne 'head') { $r += "$($o[$k].H)`n$($o[$k].B)".TrimEnd() } }
+  return ($r -join "`n`n")
+}
+function Get-KeepLeft($o, [string[]]$ks) {
+  foreach ($k in $ks) { if ($o[$k]) { foreach ($l in ($o[$k].B -split "`n")) { if ($l -match "$keepRx\s*[\|*]*\s*$" -or $l -match "^\s*\|[^|]*\|\s*$keepRx") { "'(그대로)'를 앞 판에서 찾지 못함(「$(Limit-Text $l 40)」)" } } } }
+}
+# 지문 → [{G='가'|'나'|'', N=문단 번호, T=글, L=표지가 문단 첫머리에 붙어 있었는지}]. '(가)'만 있는 줄은 번호에 세지 않는다
+function Split-PassageParas([string]$t) {
+  $t = $t.Trim(); $out = @(); $g = ''; $i = 0
+  foreach ($b in $(if ($t -match "\n\s*\n") { $t -split "\n\s*\n" } else { $t -split "\n" })) {
+    $b = $b.Trim("`n", ' '); if (-not $b.Trim()) { continue }
+    $m = [regex]::Match($b, '^\((가|나|다)\)[ \t]*\n?')
+    $inline = $false
+    if ($m.Success) { $g = $m.Groups[1].Value; $i = 0; $b = $b.Substring($m.Length).Trim("`n", ' '); $inline = $m.Value -notmatch "\n" -and $b; if (-not $b) { $out += [pscustomobject]@{ G = $g; N = 0; T = ''; L = $false }; continue } elseif (-not $inline) { $out += [pscustomobject]@{ G = $g; N = 0; T = ''; L = $false } } }
+    $i++; $out += [pscustomobject]@{ G = $g; N = $i; T = $b; L = [bool]$inline }
+  }
+  return ,$out
+}
+function Merge-Passage([string]$prev, [string]$new) {
+  $st = @{ N = 0; Chars = 0 }; $bad = @()
+  $p = Split-Sections $prev; $n = Split-Sections $new
+  foreach ($k in 's1', 's2') { if (-not $n[$k]) { return @{ Text = $new; Bad = @("'### $($k.Substring(1)).' 구역이 없다"); N = 0; Chars = 0 } } }
+  $n.s1.B = Merge-Labels $n.s1.B $p.s1.B $st
+  if ($n.s2.B -match $keepRx) {
+    $op = Split-PassageParas $p.s2.B; $r = @(); $g = ''; $said = ''
+    # '(그대로)' 줄이 빈 줄 없이 이어져 있어도 한 문단씩 읽는다
+    $b2 = [regex]::Replace($n.s2.B, "(?m)^([^\n]*문단\s*$keepRx)[ \t]*$", "`n`$1`n")
+    foreach ($b in ($b2.Trim() -split "\n\s*\n")) {
+      $b = $b.Trim("`n", ' '); if (-not $b) { continue }
+      $m = [regex]::Match($b, "^(?:\((가|나|다)\)\s*)?(\d{1,2})(?:\s*[~∼–-]\s*(\d{1,2}))?\s*문단\s*$keepRx$")
+      if (-not $m.Success) { $x = [regex]::Match($b, '^\((가|나|다)\)'); if ($x.Success) { $g = $x.Groups[1].Value; $said = $g }; $r += $b; continue }
+      if ($m.Groups[1].Success) { $g = $m.Groups[1].Value }
+      $a = [int]$m.Groups[2].Value; $z = $(if ($m.Groups[3].Success) { [int]$m.Groups[3].Value } else { $a })
+      for ($q = $a; $q -le $z; $q++) {
+        $o = @($op | Where-Object { $_.G -eq $g -and $_.N -eq $q }) | Select-Object -First 1
+        if (-not $o) { $bad += "앞 판에 없는 문단을 '(그대로)'로 적음($(if ($g) { "($g) " })${q}문단)"; continue }
+        $t = $o.T
+        if ($g -and $said -ne $g) { if ($o.L) { $t = "($g) $t" } else { $r += "($g)" }; $said = $g }
+        $r += $t; $st.N++; $st.Chars += $o.T.Length
+      }
+    }
+    $n.s2.B = $r -join "`n`n"
+  }
+  $bad += Get-KeepLeft $n @('s1', 's2')
+  return @{ Text = (Join-Sections $n); Bad = @($bad); N = $st.N; Chars = $st.Chars }
+}
+$keepNoteItems = @'
+
+
+# 고친 부분만 쓰기 (이번 판의 출력 방법 — 토큰 절약)
+위 '직전 Item Writer 출력'에서 고치지 않는 부분은 다시 쓰지 않고 `(그대로)`라고만 적는다. 스크립트가 앞 판의 글자를 그대로 넣어 전체를 만든다. 무엇을 고칠지는 전과 똑같이 판단한다. 짧게 쓰려고 고칠 것을 덜 고치지 않는다.
+- **1절**: 고치지 않은 표 줄은 `| 3 | (그대로) |`, 고치지 않은 항목은 `- **샘플 대응표**: (그대로)`. '대상 지문'과 '문항 구성 및 정답 분포'는 늘 다 쓴다.
+- **2절**: 고치지 않은 문항은 `3. (그대로)` 한 줄. 고친 문항은 발문을 다 쓰고, 그 안에서 고치지 않은 선지와 보기는 `② (그대로)`, `<보기> (그대로)`로 적는다. 문항 번호는 하나도 빠뜨리지 않는다.
+- **3절**: 고치지 않은 문항은 `#### [3번 문항] (그대로)` 한 줄. 고친 문항은 제목을 다 쓰고, 고치지 않은 줄만 `| ② | (그대로) |`, `- **정답 해설**: (그대로)`, `  - ③ (그대로)`로 적는다. 선지를 고쳤으면 그 선지의 줄과 해설은 새로 쓴다.
+- **4절**은 늘 다 쓴다.
+- 한 글자라도 고치는 줄은 줄 전체를 쓴다. "이하 동일"이나 `…`로 줄이지 않는다.
+'@
+$keepNotePassage = @'
+
+
+# 고친 부분만 쓰기 (이번 판의 출력 방법 — 토큰 절약)
+위 '직전 Writer 출력'에서 고치지 않는 부분은 다시 쓰지 않고 `(그대로)`라고만 적는다. 스크립트가 앞 판의 글자를 그대로 넣어 전체를 만든다. 무엇을 고칠지는 전과 똑같이 판단한다. 짧게 쓰려고 고칠 것을 덜 고치지 않는다.
+- **1절**: 고치지 않은 항목은 `- **핵심 쟁점**: (그대로)`처럼 이름만 두고, 표에서 고치지 않은 줄은 `| (가)2 | (그대로) |`로 적는다. 지문을 고쳐 달라진 항목(용어의 문장 위치 등)은 그 항목을 다 쓴다.
+- **2절**: 한 글자도 고치지 않은 문단은 `2문단 (그대로)` 한 줄, (가)·(나)가 있으면 `(가) 2문단 (그대로)`로 적는다. 번호는 직전 출력의 문단 번호다. 한 글자라도 고친 문단은 문단 전체를 쓴다. 문단은 하나도 빠뜨리지 않고 차례대로 적는다.
+- **3절**은 늘 다 쓴다.
+- "이하 동일"이나 `…`로 줄이지 않는다.
+'@
+# 제작자를 부른다. 앞 판이 있으면 고친 부분만 받아 되붙이고, 되붙이지 못하면 전체를 다시 받는다
+function Invoke-Maker([string]$kind, [string]$in, [string]$prev, [string]$label, [int]$target = 0) {
+  $role = Get-RolePath $(if ($kind -eq '문항') { '문항제작자.md' } else { '집필자.md' })
+  $can = $prev -and (Get-Section $prev '1') -and (Get-Section $prev '2') -and ($kind -ne '문항' -or (Get-Section $prev '3'))
+  if (-not $can) { return Invoke-Agent $role $in }
+  $r = Invoke-Agent $role ($in + $(if ($kind -eq '문항') { $keepNoteItems } else { $keepNotePassage }))
+  if ($r.Text -notmatch $keepRx) { return $r }
+  $m = $(if ($kind -eq '문항') { Merge-Items $prev $r.Text $target } else { Merge-Passage $prev $r.Text })
+  if (-not $m.Bad.Count) {
+    Write-Log "$label 고친 부분만 받음 — $($m.N)곳은 앞 판을 그대로 붙임(약 $('{0:N0}' -f $m.Chars)자를 다시 쓰지 않음)"
+    return @{ Text = $m.Text; Sec = $r.Sec }
+  }
+  Write-Log "$label 되붙이지 못한 곳이 있어 전체를 다시 받음 — $(@($m.Bad | Select-Object -First 3) -join ' / ')"
+  $x = Invoke-Agent $role "$in`n`n# 이번 판은 전체를 쓴다`n방금 낸 아래 출력은 줄여 쓴 곳을 앞 판에서 찾지 못해 받지 못했다. 같은 내용으로 고치되 이번에는 `(그대로)`를 쓰지 말고 모든 문항·문단·표를 전부 쓴다.`n`n$($r.Text)"
+  if ($x.Text -match $keepRx) {
+    $m = $(if ($kind -eq '문항') { Merge-Items $prev $x.Text $target } else { Merge-Passage $prev $x.Text })
+    if ($m.Bad.Count) { throw "$label 출력에 줄여 쓴 곳이 남아 저장하지 않았습니다. [이어서 하기]를 누르면 이 판을 다시 만듭니다. ($($m.Bad[0]))" }
+    return @{ Text = $m.Text; Sec = $r.Sec + $x.Sec }
+  }
+  return @{ Text = $x.Text; Sec = $r.Sec + $x.Sec }
+}
+
+# ── 최종 검토의 형식 교정 목록을 최종본에 반영 (12-24) ──
+#   '1. [위치] 원문 「…」 → 교정 「…」 (사유: …)'. 원문이 한 곳에만 있으면 그대로, 여러 곳이면 위치로 좁힌다. 자리를 정하지 못하면 고치지 않고 알린다
+function Get-FixRange([string]$body, [string]$pos, [bool]$isItem) {
+  if ($isItem) {
+    $m = [regex]::Match($pos, '(\d{1,2})\s*번'); if (-not $m.Success) { return @{ S = 0; L = $body.Length } }
+    $h = [regex]::Match($body, "(?m)^\s*\**\s*$($m.Groups[1].Value)\s*[.．]\s*(?=.*[?？])"); if (-not $h.Success) { return $null }
+    $e = [regex]::Match($body.Substring($h.Index + $h.Length), '(?m)^\s*\**\s*\d{1,2}\s*[.．]\s*(?=.*[?？])')
+    return @{ S = $h.Index; L = $(if ($e.Success) { $h.Length + $e.Index } else { $body.Length - $h.Index }) }
+  }
+  $m = [regex]::Match($pos, '(?:\((가|나|다)\)\s*)?(\d{1,2})\s*문단'); if (-not $m.Success) { return @{ S = 0; L = $body.Length } }
+  $ps = Split-PassageParas $body; $o = $ps | Where-Object { $_.G -eq $m.Groups[1].Value -and $_.N -eq [int]$m.Groups[2].Value } | Select-Object -First 1
+  if (-not $o) { return $null }
+  $i = $body.IndexOf($o.T, [StringComparison]::Ordinal); if ($i -lt 0) { return $null }
+  return @{ S = $i; L = $o.T.Length }
+}
+function Update-OneFix([string]$body, [string]$from, [string]$to, [string]$pos, [bool]$isItem) {
+  $lit = @([regex]::Split($from.Trim(), '\s+') | ForEach-Object { [regex]::Escape($_) }) -join '\s+'
+  $rx = New-Object regex $lit; $rep = $to.Trim(); $n = $rx.Matches($body).Count; $dots = $false
+  if (-not $n -and $from -match '…|\.{3}') {   # 가운데를 …로 줄인 인용: 줄인 자리의 글은 그대로 둔다
+    $a = @($from.Trim() -split '…|\.{3}'); $b = @($rep -split '…|\.{3}')
+    if ($a.Count -ne $b.Count) { return $null }
+    $rx = New-Object regex ((@($a | ForEach-Object { @([regex]::Split($_, '\s+') | ForEach-Object { [regex]::Escape($_) }) -join '\s+' })) -join '([^\n]*?)'); $dots = $true; $n = $rx.Matches($body).Count
+  }
+  if (-not $n) { return $null }
+  $ev = { param($m) if (-not $dots) { return $rep }; $s = $b[0]; for ($i = 1; $i -lt $b.Count; $i++) { $s += $m.Groups[$i].Value + $b[$i] }; return $s }.GetNewClosure()
+  if ($n -eq 1) { return $rx.Replace($body, [Text.RegularExpressions.MatchEvaluator]$ev) }
+  $r = Get-FixRange $body $pos $isItem; if (-not $r) { return $null }
+  $seg = $body.Substring($r.S, $r.L); $ms = $rx.Matches($seg); if (-not $ms.Count) { return $null }
+  $marks = @([regex]::Matches($pos, '[①-⑤]') | ForEach-Object { $_.Value })
+  if ($pos -match '모두' -or $ms.Count -eq 1) { $seg2 = $rx.Replace($seg, [Text.RegularExpressions.MatchEvaluator]$ev) }
+  elseif ($isItem -and $marks.Count) {
+    $hit = 0; $seg2 = (@($seg -split "`n" | ForEach-Object { $l = $_; if ($l -match '^\s*([①-⑤])' -and $marks -contains $Matches[1] -and $rx.IsMatch($l)) { $hit++; $rx.Replace($l, [Text.RegularExpressions.MatchEvaluator]$ev) } else { $l } }) -join "`n")
+    if ($hit -lt $marks.Count) { return $null }
+  } else { return $null }
+  return $body.Substring(0, $r.S) + $seg2 + $body.Substring($r.S + $r.L)
+}
+function Update-FormFixes($fp, [string]$list) {
+  $o = @{ passage = $fp.passage; items = $fp.items; Done = 0; Fail = @() }
+  foreach ($l in ($list -split "`r?`n")) {
+    if ($l -notmatch '^\s*\d+\.\s') { continue }
+    $m = [regex]::Match($l, '^\s*\d+\.\s*\**\s*(?:\[(?<pos>.*?)\]\**\s*)?원문\s*[:：]?\s*「(?<a>.*?)」\s*(?:→|->|⇒)\s*(?:교정\s*[:：]?\s*)?「(?<b>.*)」\s*(?:[\(（]\s*사유.*)?$')
+    if (-not $m.Success) { $o.Fail += Limit-Text $l 120; continue }
+    $pos = $m.Groups['pos'].Value; $A = @($m.Groups['a'].Value -split '」\s*[·,]\s*「'); $B = @($m.Groups['b'].Value -split '」\s*[·,]\s*「')
+    if ($A.Count -ne $B.Count) { $A = @($m.Groups['a'].Value); $B = @($m.Groups['b'].Value) }
+    $isItem = $pos -match '문항|선지|발문|보기|\d\s*번(?!째)|[①-⑤]'; $ok = $true; $w = @{ passage = $o.passage; items = $o.items }
+    for ($i = 0; $i -lt $A.Count; $i++) {
+      $done = $null
+      foreach ($k in $(if ($isItem) { 'items' } elseif ($pos -match '문단') { 'passage' } else { 'passage', 'items' })) {
+        if (-not $A[$i].Trim()) { break }
+        $x = Update-OneFix $w[$k] $A[$i] $B[$i] $pos ($k -eq 'items'); if ($null -ne $x) { $w[$k] = $x; $done = 1; break }
+      }
+      if (-not $done) { $ok = $false }
+    }
+    if ($ok) { $o.passage = $w.passage; $o.items = $w.items; $o.Done++ } else { $o.Fail += Limit-Text $l 120 }
+  }
+  return $o
+}
 
 # 화면 맨 왼쪽 '지문·문항' 칸에 보이는 정리본
 function Write-View([string]$header, [string]$passage, [string]$items, [string]$answers) {
@@ -745,12 +1338,72 @@ function Get-ProofCount([string]$text) {
   $m = @($rows | Where-Object { $_.Kind -match '필수' }).Count
   return @{ Must = $m; Should = ($rows.Count - $m) }
 }
-function New-ProofInput([string]$scope, [string]$passage, [string]$items, [string]$refPassage) {
+# ── 검토자의 짧은 기억 (사용자 지정 12-24: 판마다 판단이 달라지지 않게, 토큰은 최소로) ──
+#   검토자가 검토 끝의 '다음 검토를 위한 기억'에 남긴 몇 줄만 다음 판에 돌려준다. 줄 수·길이는 여기서 자른다.
+$memMax = 8; $memLen = 110
+function Get-MemoryLines([string]$review) {
+  $m = [regex]::Match(($review -replace "`r`n", "`n"), '(?s)(?<![^\n])[ \t]*###\s*\d+\.\s*다음 검토를 위한 기억[^\n]*\n(.*?)(?=\n[ \t]*###\s*\d+\.|\z)')
+  if (-not $m.Success) { return @() }
+  return @($m.Groups[1].Value -split "`n" | Where-Object { $_ -match '^\s*(?:[-*]|\d+\.)\s*\S' } | ForEach-Object { Limit-Text ($_ -replace '^\s*(?:[-*]|\d+\.)\s*', '' -replace '\*\*|`', '') $memLen } |
+    Where-Object { $_ -notmatch '^\(?(해당 )?없음' } | Select-Object -First $memMax)
+}
+# 기억은 그것을 남긴 검토자만 쓴다. 다른 담당자에게 줄 때는 뺀다
+function Remove-Memory([string]$t) { [regex]::Replace($t, '(?s)\r?\n[ \t]*###\s*\d+\.\s*다음 검토를 위한 기억.*?(?=\r?\n[ \t]*###\s*\d+\.|\z)', '') }
+# 두 판에서 글자가 달라진 문단·문항 (스크립트가 계산)
+function Get-ChangedPlaces([string]$kind, [string]$old, [string]$new) {
+  if (-not $old.Trim() -or -not $new.Trim()) { return '' }
+  if ($kind -eq 'P') {
+    $f = { param($t) Split-PassageParas ($t -replace "`r`n", "`n") | ForEach-Object { $_ } | Where-Object { $_.N -gt 0 } | ForEach-Object { [pscustomobject]@{ K = $(if ($_.G) { "($($_.G)) " } else { '' }) + "$($_.N)문단"; T = $_.T -replace '\s+', '' } } }
+  } else {
+    $f = { param($t) Split-Blocks ($t -replace "`r`n", "`n") $itemHeadRx | ForEach-Object { $_ } | Where-Object { $_.K } | ForEach-Object { [pscustomobject]@{ K = "$($_.K)번"; T = $_.T -replace '\s+', '' } } }
+  }
+  $o = @(& $f $old); $n = @(& $f $new); if (-not $o.Count -or -not $n.Count) { return '' }
+  $had = @($o | ForEach-Object { $_.T }); $c = @($n | Where-Object { $had -cnotcontains $_.T } | ForEach-Object { $_.K }); $all = $c.Count -ge $n.Count
+  if ($o.Count -ne $n.Count) { $c += "개수 $($o.Count)→$($n.Count)" }
+  return $(if (-not $c.Count) { '없음' } elseif ($all) { '전체' } else { $c -join ', ' })
+}
+# $tpl: 검토 파일 이름({0}=판 번호), $now: 지금 판. 스크립트가 만든 검토처럼 기억이 없는 판은 건너뛰고 그 앞에서 찾는다
+function Format-Memory([string]$tpl, [int]$now, [string]$kind, [string]$bodyTpl, [string]$body) {
+  for ($n = $now - 1; $n -ge 1; $n--) {
+    $l = @(Get-MemoryLines (Read-Utf8 (Get-RunPath ($tpl -f (NN $n))))); if (-not $l.Count) { continue }
+    $ch = ''
+    if ($kind) {
+      $old = Read-Utf8 (Get-RunPath ($bodyTpl -f (NN $n)))
+      $old = $(if ($bodyTpl -like '세트*') { $v = Get-ViewParts $old; if ($kind -eq 'P') { $v.passage } else { $v.items } } else { Get-Section $old '2' })
+      $ch = Get-ChangedPlaces $kind $old $body
+    }
+    return @"
+
+
+# 지난 검토의 기억 (당신이 v$n 을 검토하고 남긴 메모)
+$(($l | ForEach-Object { "- $_" }) -join "`n")
+$(if ($ch) { "- 그 뒤 바뀐 곳(스크립트 계산): $ch`n" })
+쓰는 법: 바뀌지 않은 곳의 판단은 새 근거(지문·샘플·사실)를 찾았을 때만 뒤집고, 앞 판단이 왜 틀렸는지 적는다. 바뀐 곳과 거기에 기댄 판단은 다시 한다. 글은 그대로 전체를 읽고, 실제 결함은 기억에 없거나 기억과 어긋나도 지적한다.
+"@
+  }
+  return ''
+}
+# 문장 검토자: 지난 의견 가운데 이번 판에 흔적이 있는 것만 (따로 쓰게 하지 않고 지난 표에서 뽑는다)
+function Format-ProofMemory([string]$prev, [string]$text) {
+  if (-not $prev) { return '' }
+  $t = $text -replace '\s+', ''; $done = @(); $left = @()
+  foreach ($r in (Get-ProofRows $prev)) {
+    $a = $r.From -replace '\s+', ''; $b = $r.To -replace '\s+', ''
+    if ($b -and $t.Contains($b)) { $done += "- $($r.Where): $(Limit-Text $r.To 60)" }
+    elseif ($a -and $t.Contains($a) -and $r.Kind -match '권고') { $left += "- $($r.Where): $(Limit-Text $r.From 60)" }
+  }
+  $o = ''
+  if ($done.Count) { $o += "`n# 지난 의견대로 고친 곳 (오류가 아니면 다시 고치라고 하지 않는다)`n$(($done | Select-Object -First 12) -join "`n")`n" }
+  if ($left.Count) { $o += "`n# 지난 권고 가운데 제작자가 그대로 두기로 한 곳 (필수 오류가 아니면 다시 적지 않는다)`n$(($left | Select-Object -First 8) -join "`n")`n" }
+  return $o
+}
+
+function New-ProofInput([string]$scope, [string]$passage, [string]$items, [string]$refPassage, [string]$prev = '') {
   $t = "# 검토 범위`n$scope`n"
   if ($passage.Trim()) { $t += "`n# 검토 대상 지문`n$passage`n" }
   if ($items.Trim()) { $t += "`n# 검토 대상 문항 (발문·선지·<보기>)`n$items`n" }
   if ($refPassage.Trim()) { $t += "`n# 참고: 승인된 지문 (고칠 대상 아님 — 문항 문장이 지문 표현과 맞는지 볼 때만 쓴다)`n$refPassage`n" }
-  return $t
+  return $t + (Format-ProofMemory $prev "$passage $items")
 }
 # 제작자에게 문장 검토 결과를 넘길 때 붙이는 말
 function Format-ProofFeedback([string]$proof, [string]$review) {
@@ -796,7 +1449,7 @@ function Get-FinalIssues([string]$frText, [string]$fv) {
   }
   return $o
 }
-# 지적을 그 판의 검토 의견(REVISE) 모양으로 쓴다 — 제작자는 피드백으로, 다음 검토자는 '직전 검토 의견'으로 받는다
+# 지적을 그 판의 검토 의견(REVISE) 모양으로 쓴다 — 제작자는 피드백으로, 다음 검토자는 '직전 지적 목록'으로 받는다
 function New-FinalFeedback([string]$what, [string]$ver, [int]$fr, $list, $refs, [string]$note) {
   $i = 0
   $b = if ($list.Count) { ($list | ForEach-Object { $i++; "$i. $_" }) -join "`n" } else { "없음 — 이번 지적은 모두 상대편(지문·문항) 몫이다. 바뀐 상대편과 어긋나는 곳이 있을 때만 그곳을 고친다." }
@@ -886,6 +1539,7 @@ try {
   if (-not $FixRound -and (Test-Path -LiteralPath $stopFile)) { Remove-Item -LiteralPath $stopFile -Force }
   if (Test-Path -LiteralPath $limitFile) { Remove-Item -LiteralPath $limitFile -Force }
   Write-Utf8 (Get-RunPath 'pid.txt') "$PID"
+  Sync-Engine; Save-EngineUse
   Set-State '준비|0'
   $topic = Read-Utf8 (Get-RunPath '소재.md')
   # 샘플에 문항이 섞여 있으면 떼어 낸다: 구조 설계·지문 집필·지문 검토에는 지문만, 문항은 3단계 문항 제작부터 쓴다
@@ -895,6 +1549,7 @@ try {
   if ($sampleItems) { Write-Utf8 (Get-RunPath '샘플_지문.md') $sample; Write-Utf8 (Get-RunPath '샘플_문항.md') $sampleItems }
   $format = (Read-Utf8 (Get-RunPath '유형.txt')).Trim()
   if (-not $format) { $format = '자동' }
+  $area = Get-AreaOf $RunDir; $format = Get-AreaType $format $area; $areaUsed = $area
   $reviewMode = Test-Path -LiteralPath (Get-RunPath '검토모드.txt')
   # 파일 첨부: 첨부 글(첨부자료.md)과 연계율(첨부.json). 소재는 사용자가 적은 글 + 첨부 글의 한 문장 요약
   $attachText = ''; $attachName = ''; $attachRatio = 0
@@ -912,7 +1567,7 @@ try {
   $sampleProfile = if ($sample.Trim()) { Get-ParaProfile $sample } else { '(샘플 없음)' }
   if (-not $sample.Trim()) { $sample = '(제공되지 않음 — 평가원 기출의 일반 수준을 기준으로 한다)' }
   $maxText = if ($MaxRounds -gt 0) { "단계별 최대 $MaxRounds 회차" } else { '회차 제한 없음' }
-  Write-Log "── $(if ($FixRound) { "최종 검토 지적 반영 $(Format-FixNo $FixRound)" } else { '실행' }) (유형: $format, $maxText, 엔진: $Provider, 모델: $(Or-None $Model '기본'), 노력: $(Or-None $Effort '기본')) ──"
+  Write-Log "── $(if ($FixRound) { "최종 검토 지적 반영 $(Format-FixNo $FixRound)" } else { '실행' }) ($(if ($area) { "영역: $($areaNames[$area]) — 담당자마다 $($areaNames[$area]) 지침, " })유형: $format, $maxText, 엔진: $($engNames[$Provider]), 모델: $(Or-None $Model '기본')$(if ($Provider -eq 'cc') { ", 노력: $(Or-None $Effort '기본')" })) ──"
   Write-Log "샘플 실측: $(($sampleProfile -split "`n")[0])"
   if ($sampleItems) { Write-Log "샘플에서 문항 $($sp.Count)개를 떼어 냄 — 구조 설계·지문 집필에는 지문만 쓰고, 문항은 3단계 문항 제작부터 참고함 (샘플_지문.md · 샘플_문항.md)" }
   # 필수 요구 사항: 모든 제작·검토 에이전트에 최우선으로 준다. 지난 실행 뒤 바뀌었으면 지금 단계의 최근 판을 먼저 다시 검토한다
@@ -990,7 +1645,7 @@ try {
 이 세트는 이 프로그램의 에이전트가 만든 것이 아니라 사용자가 가져온(다른 사람이 만든) 지문·문항이다. 구조 설계·집필 메타데이터·해설은 없다. 지침의 기준과 출력 형식은 그대로 따르되, '확정 구조' 대조는 참고 샘플(있으면)과 평가원 기출의 일반 구조를 기준으로 한다. 검토 결과는 사용자가 읽고 직접 고치거나 AI에게 수정을 맡기는 데 쓰인다. 지적은 위치와 고치는 방법을 구체적으로 쓴다.
 출력 맨 끝에 반드시 아래 구역을 덧붙인다(구분 줄은 글자 그대로):
 === 수정 제안본 시작 ===
-(Must-Fix를 모두, Should-Fix는 타당한 것만 반영해 고친 전체 본문. 고칠 것이 없으면 원문 그대로. 표지 ㉠<…>·ⓐ<…>·[A]…[/A]·<u>…</u>와 줄 모양은 유지)
+(Must-Fix를 모두, Should-Fix는 타당한 것만 반영해 고친 전체 본문. 고칠 것이 없으면 원문 그대로. 표지 ㉠<…>·ⓐ<…>·▣<…>·[A]…[/A]·<u>…</u>와 줄 모양은 유지)
 === 수정 제안본 끝 ===
 "@
     while ($true) {
@@ -1055,13 +1710,13 @@ $nPassage
 # 이 지문에 딸린 문항 (참고 — 문항이 가리키는 표지·근거 문장 확인용)
 $(Or-None $nItems '(없음)')
 
-# 직전 지문 검토 의견
-$(Or-None $prevPR '(없음 — 첫 검토)')
+# 직전 지적 목록 (풀렸는지 확인하고, 시켜서 고친 곳을 되돌리라고 하지 않는다)
+$(Get-PrevNotes $prevPR '4')$(Format-Memory '세트v{0}-지문검토.md' $k 'P' '세트v{0}.md' $nPassage)
 "@
         $jp = $null; $js = $null; $ji = $null; $jx = $null; $errs = @(); $solve = ''
         if (-not $hasP) { $jp = Start-Agent (Get-RolePath '검토자.md') $prIn }
         if (-not (Test-Path -LiteralPath $pxPath)) {
-          try { $jx = Start-ProofAgent (New-ProofInput "세트 v$k — 지문과 문항(발문·선지·<보기>)을 모두 검토한다" $nPassage $nItems '') } catch { Write-Log "문장 검토를 시작하지 못함: $($_.Exception.Message)" }
+          try { $jx = Start-ProofAgent (New-ProofInput "세트 v$k — 지문과 문항(발문·선지·<보기>)을 모두 검토한다" $nPassage $nItems '' $(if ($k -gt 1) { Read-Utf8 (Get-RunPath "세트v$(NN ($k - 1))-문장검토.md") } else { '' })) } catch { Write-Log "문장 검토를 시작하지 못함: $($_.Exception.Message)" }
         }
         if (-not $hasI) {
           if (Test-Path -LiteralPath $svPath) { $solve = Read-Utf8 $svPath }
@@ -1103,17 +1758,17 @@ $(Or-None $set.answers '(없음 — 블라인드 풀이와 지문 근거로 판�
 # 선지–지문 표현 겹침 실측 (스크립트 — '기준 초과'는 모두 Must-Fix)
 $((Measure-ItemOverlap $nPassage $nItems $set.answers).Text)
 
-# 직전 문항 검토 의견
-$(Or-None $prevIR '(없음 — 첫 검토)')
+# 직전 지적 목록 (풀렸는지 확인하고, 시켜서 고친 곳을 되돌리라고 하지 않는다)
+$(Get-PrevNotes $prevIR '4')$(Format-Memory '세트v{0}-문항검토.md' $k 'I' '세트v{0}.md' $nItems)
 "@
           $ji = Start-Agent (Get-RolePath '문항검토자.md') $irIn
         }
         $pv = ''; $iv = ''
         if ($jp) {
-          try { $r = Wait-Agent $jp; Write-Utf8 $prPath $r.Text; $pv = Get-Verdict $r.Text; Write-Log "세트 v$k 지문 검토 완료 ($($r.Sec)초) — 판정 $pv, Must-Fix $(Get-MustFixCount $r.Text)개" } catch { $errs += "지문 검토 — $($_.Exception.Message)" }
+          try { $r = Confirm-Review (Wait-Agent $jp) '지문' '검토자.md' $prIn $nPassage "세트 v$k 지문"; Write-Utf8 $prPath $r.Text; $pv = Get-Verdict $r.Text; Write-Log "세트 v$k 지문 검토 완료 ($($r.Sec)초) — 판정 $pv, Must-Fix $(Get-MustFixCount $r.Text)개" } catch { $errs += "지문 검토 — $($_.Exception.Message)" }
         }
         if ($ji) {
-          try { $r = Wait-Agent $ji; Write-Utf8 $irPath $r.Text; $iv = Get-Verdict $r.Text; Write-Log "세트 v$k 문항 검토 완료 ($($r.Sec)초) — 판정 $iv, Must-Fix $(Get-MustFixCount $r.Text)개" } catch { $errs += "문항 검토 — $($_.Exception.Message)" }
+          try { $r = Confirm-Review (Wait-Agent $ji) '문항' '문항검토자.md' $irIn $nItems "세트 v$k 문항"; Write-Utf8 $irPath $r.Text; $iv = Get-Verdict $r.Text; Write-Log "세트 v$k 문항 검토 완료 ($($r.Sec)초) — 판정 $iv, Must-Fix $(Get-MustFixCount $r.Text)개" } catch { $errs += "문항 검토 — $($_.Exception.Message)" }
         }
         if ($jx) {
           try { $rx = Wait-Agent $jx; Write-Utf8 $pxPath $rx.Text; $pxc = Get-ProofCount $rx.Text; Write-Log "세트 v$k 문장 검토 완료 ($($rx.Sec)초) — 필수 $($pxc.Must)건 · 권고 $($pxc.Should)건" }
@@ -1181,10 +1836,10 @@ $((Measure-PassageFit $nPassage $sample $fitLoose).Text)
 $(Or-None $nItems '(없음)')
 
 # 지문 검토 피드백
-$pr
+$(Select-Parts $pr @('1', '2', '4', '5', '6'))
 
 # 문항 검토 피드백 (참고 — '지문 표지/미세 수정 권고' 위주)
-$(Or-None $ir '(없음)')
+$(Or-None (Select-Parts $ir @('4', '6')) '(없음)')
 
 # 문장 검토 결과 (지문에 관한 항목만 반영한다 — 위치가 '문단'인 줄)
 $(Format-ProofFeedback $px '')
@@ -1236,7 +1891,7 @@ $(Or-None $sampleItems '(없음 — 평가원 기출의 일반 출제 방식을 
 $(Or-None $solve '(없음)')
 
 # 문항 검토 피드백
-$ir
+$(Select-Parts $ir @('1', '3', '4', '5', '6'))
 
 # 선지–지문 표현 겹침 실측 (세트 v$k, 스크립트 — '기준 초과' 선지는 원칙 0에 따라 반드시 재진술한다)
 $((Measure-ItemOverlap $nPassage $nItems $set.answers).Text)
@@ -1249,7 +1904,7 @@ $(Format-ProofFeedback $px '')
         $x = Get-Section $r.Text '2'
         if ($x) { $newI = $x } else { Write-Log '문항 제작자 출력에서 ### 2. 문항 본문을 찾지 못해 문항은 그대로 둠' }
         $a2 = Get-Answers $r.Text; if ($a2) { $newA = $a2 }
-        $mk = Apply-Markers $newP $r.Text; $newP = $mk.Text
+        $mk = Apply-Markers $newP $r.Text; $newP = $mk.Text; $newI = Add-StemBoxes $newI $newP
         $c2 = Get-ItemTotal $newI
         Write-Log "AI 문항 수정 완료 ($($r.Sec)초) — 문항 ${c2}개, 정답: $(Or-None $newA '?') / 표지: $($mk.Log -replace "`n", '; ')$(if ($icnt -gt 0 -and $c2 -ne $icnt) { " · 주의: 문항 수가 ${icnt}개에서 ${c2}개로 바뀜" })"
       }
@@ -1312,7 +1967,7 @@ $attachText
       if (Test-Stop) { Stop-Run '사용자가 정지함' '정지 요청으로 멈춤.'; $halt = $true }
     }
     if ($attachText) { $topic = Get-AttachTopic }
-    $noSampleNote = '(샘플 없음 — 평가원 기출 인문 지문의 일반 구조를 기준으로 한다)'
+    $noSampleNote = "(샘플 없음 — 평가원 기출 $(if ($area) { "$($areaNames[$area]) 지문의 일반 구조와 업무 지침의 기본 포맷을" } else { '인문 지문의 일반 구조를' }) 기준으로 한다)"
     $analysisIn = @"
 # 작업
 작업 A — 샘플 구조 분석
@@ -1408,10 +2063,10 @@ $sampleProfile
 $analysisNote
 
 # 직전 구조 출력
-$(Or-None $design '(없음 — v1 첫 구조를 설계하라)')
+$(Or-None (Select-Parts $design @('1', '2', '3')) '(없음 — v1 첫 구조를 설계하라)')
 
 # 지문 제작자의 구조 검토
-$(Or-None $sreview '(없음)')$attachIn
+$(Or-None (Select-Parts $sreview @('1', '3', '4', '5')) '(없음)')$attachIn
 "@
         $designFile = Get-RunPath "구조v$(NN $sround)-설계.md"
         if ($hasSample -and -not $analysis) {
@@ -1519,10 +2174,13 @@ $sampleProfile
 $(if ($hasSample) { $analysis } else { $noSampleNote })
 
 # 검토 대상 구조 설계 (구조 v$sround)
-$design
+$(Select-Parts $design @('1', '2', '3'))
 
-# 당신의 직전 구조 검토
-$(Or-None $sreview '(없음 — 첫 검토)')$linkIn
+# 설계자의 반론
+$(Get-Rebuttal $design '4')
+
+# 당신의 직전 거부 사유 목록 (풀렸는지 확인하고, 시켜서 고친 곳을 되돌리라고 하지 않는다)
+$(Get-PrevNotes $sreview '3')$(Format-Memory '구조v{0}-검토.md' $sround '' '' '')$linkIn
 "@
       $r = Invoke-Agent (Get-RolePath '집필자_구조검토.md') $in $webTools
       $sreview = $r.Text
@@ -1598,16 +2256,16 @@ $sample
 $sampleProfile
 
 $ueW# 확정 지문 구조 (구조 설계자가 자료를 탐색해 짜고 당신이 수용한 설계)
-$(Or-None $structure '(없음 — 구조 단계가 없던 이전 작업. 샘플 구조 추종 규칙만 따른다)')
+$(Or-None (Select-Parts $structure @('1', '3')) '(없음 — 구조 단계가 없던 이전 작업. 샘플 구조 추종 규칙만 따른다)')
 
 # 당신의 샘플 구조 분석
-$(Or-None $analysisText '(없음)')
+$(Or-None $(if ($draft) { Select-Parts $analysisText @('2', '4') } else { $analysisText }) '(없음)')
 
 # 구조 수용 때 넘긴 집필 시 보완 사항
 $(Or-None $acceptNote '(없음)')
 
 # 직전 Writer 출력
-$(Or-None $draft '(없음 — v1 첫 지문을 설계·집필하라)')
+$(Or-None (Select-Parts $draft @('1', '2')) '(없음 — v1 첫 지문을 설계·집필하라)')
 
 # 직전 실측 분량
 $(Or-None $measure '(없음)')
@@ -1617,12 +2275,12 @@ $(if ($body) { Get-ParaProfile $body })
 $(if ($body) { (Measure-PassageFit $body $sample $fitLoose).Text } else { '(없음 — v1)' })
 
 # Reviewer 피드백
-$(Or-None $review '(없음)')
+$(Or-None (Select-Parts $review @('1', '2', '4', '5', '6', '7')) '(없음)')
 
 # 문장 검토 결과 (오타·맞춤법·비문·어색한 표현·중의)
 $(Format-ProofFeedback $proof $review)
 "@
-        $r = Invoke-Agent (Get-RolePath '집필자.md') $in
+        $r = Invoke-Maker '지문' $in $draft "지문 v$round"
         $draft = $r.Text
         $body = Get-Section $draft '2'; $measure = Measure-Body $body
         Write-Utf8 (Get-RunPath "v$(NN $round)-집필.md") $draft; Clear-ChatFix 'pw'
@@ -1666,18 +2324,21 @@ $(Get-ParaProfile $body)
 $($fit.Text)
 
 # 확정 지문 구조 (구조 설계자 작성 · Writer 수용, 자료 노트 포함)
-$(Or-None $structure '(없음 — 구조 단계가 없던 이전 작업)')
+$(Or-None (Select-Parts $structure @('1', '3')) '(없음 — 구조 단계가 없던 이전 작업)')
 
-$ueR# 검토 대상 Writer 출력 (v$round)
-$draft
+$ueR# 검토 대상 지문 (v$round — 이 한 편만 검토한다)
+$(Or-None $body $draft)
 
-# 직전 검토 의견
-$(Or-None $review '(없음 — 첫 검토)')
+# Writer의 반론
+$(Get-Rebuttal $draft '3')
+
+# 직전 지적 목록 (풀렸는지 확인하고, 시켜서 고친 곳을 되돌리라고 하지 않는다)
+$(Get-PrevNotes $review '4')$(Format-Memory 'v{0}-검토.md' $round 'P' 'v{0}-집필.md' $body)
 "@
       # 문장 검토는 지문 검토와 동시에 돈다
       $jx = $null
-      try { $jx = Start-ProofAgent (New-ProofInput "지문 v$round — 지문 본문만 검토한다" $body '' '') } catch { Write-Log "문장 검토를 시작하지 못함: $($_.Exception.Message)" }
-      $r = Invoke-Agent (Get-RolePath '검토자.md') $in
+      try { $jx = Start-ProofAgent (New-ProofInput "지문 v$round — 지문 본문만 검토한다" $body '' '' $proof) } catch { Write-Log "문장 검토를 시작하지 못함: $($_.Exception.Message)" }
+      $r = Confirm-Review (Invoke-Agent (Get-RolePath '검토자.md') $in) '지문' '검토자.md' $in $body "지문 v$round"
       $review = $r.Text
       Write-Utf8 (Get-RunPath "v$(NN $round)-검토.md") $review
       $verdict = Get-Verdict $review
@@ -1740,7 +2401,10 @@ $(Or-None $review '(없음 — 첫 검토)')
       $n = [int]([regex]::Match($lastI.Name, '\d+').Value)
       $itemOut = Read-Utf8 $lastI.FullName
       if (Test-UserVersion $itemOut) { $marked = $base; $markLog = '(사용자 직접 수정판 — 지문의 표지는 사용자가 고친 그대로 둠)' }
-      else { $mk = Apply-Markers $base $itemOut; $marked = $mk.Text; $markLog = $mk.Log }
+      else {
+        $mk = Apply-Markers $base $itemOut; $marked = $mk.Text; $markLog = $mk.Log
+        $bs = Set-StemBoxes $itemOut $marked; if ($bs -cne $itemOut) { $itemOut = $bs; Write-Utf8 $lastI.FullName $itemOut }
+      }
       $sv = Get-RunPath "문항v$(NN $n)-풀이.md"; $rv = Get-RunPath "문항v$(NN $n)-검토.md"
       if (Test-ChatFix 'iw') {
         $solve = Read-Utf8 $sv; $ireview = Read-Utf8 $rv; $iproof = Read-Utf8 (Get-RunPath "문항v$(NN $n)-문장검토.md"); $iround = $n + 1; $reqNew = $false
@@ -1787,7 +2451,7 @@ $ueW# 확정 지문 (표지 반영본 — 본문 수정 불가, 표지 추가만
 $marked
 
 # 지문 설계 메타데이터
-$meta
+$meta$(Get-AreaPlan $structure)
 
 # 참고 샘플 지문
 $sample
@@ -1796,7 +2460,7 @@ $sample
 $(Or-None $sampleItems '(없음 — 평가원 기출의 일반 출제 방식을 따른다)')
 
 # 직전 Item Writer 출력
-$(Or-None $itemOut '(없음 — v1 첫 문항 세트를 출제하라)')
+$(Or-None (Select-Parts $itemOut @('1', '2', '3')) '(없음 — v1 첫 문항 세트를 출제하라)')
 $(if ($prevItems -and -not $itemOut) { if ($prevKind -eq 'items-new') { "`n# 이전 문항 (피할 예 — 사용자가 문항을 처음부터 새로 만들기로 했다. 아래 문항의 정답 근거·정답 선지·오답 설계·<보기>를 되풀이하지 말고, 지문의 가장 중요한 정보를 다시 겨냥해 새로 출제한다)`n$prevItems`n" } else { "`n# 지문을 고치기 전에 만들었던 문항 (참고 — 지문이 필수 요구 사항으로 바뀌었다. 바뀐 지문에 맞게 다시 만들되, 여전히 유효한 문항 설계는 살린다)`n$prevItems`n" } })
 
 # 직전 표지 반영 결과
@@ -1806,7 +2470,7 @@ $markLog
 $(Or-None $solve '(없음)')
 
 # Item Reviewer 피드백
-$(Or-None $ireview '(없음)')
+$(Or-None (Select-Parts $ireview @('1', '3', '4', '5', '6')) '(없음)')
 
 # 선지–지문 표현 겹침 실측 (직전 판, 스크립트 — '기준 초과'는 검토 판정과 상관없이 반드시 고친다)
 $(if ($itemOut) { (Measure-ItemOverlap $marked (Get-Section $itemOut '2') (Get-Answers $itemOut)).Text } else { '(없음 — v1)' })
@@ -1814,10 +2478,11 @@ $(if ($itemOut) { (Measure-ItemOverlap $marked (Get-Section $itemOut '2') (Get-A
 # 문장 검토 결과 (발문·선지·<보기>의 오타·맞춤법·비문·어색한 표현·중의)
 $(Format-ProofFeedback $iproof $ireview)
 "@
-        $r = Invoke-Agent (Get-RolePath '문항제작자.md') $in
+        $r = Invoke-Maker '문항' $in $itemOut "문항 v$iround" $itemTarget
         $itemOut = $r.Text
-        Write-Utf8 (Get-RunPath "문항v$(NN $iround)-제작.md") $itemOut; Clear-ChatFix 'iw'
         $mk = Apply-Markers $base $itemOut; $marked = $mk.Text; $markLog = $mk.Log
+        $itemOut = Set-StemBoxes $itemOut $marked   # 발문이 묻는 표현에도 네모
+        Write-Utf8 (Get-RunPath "문항v$(NN $iround)-제작.md") $itemOut; Clear-ChatFix 'iw'
         [void](Write-View "□ 작업 중 — 지문 v$pv 승인 · 문항 v$iround (검토 전)" $marked (Get-Section $itemOut '2') (Get-Answers $itemOut))
         Write-Log "문항 v$iround 제작 완료 ($($r.Sec)초) — 정답: $(Or-None (Get-Answers $itemOut) '?') / 표지: $($markLog -replace "`n", '; ')"
         $iwritten++
@@ -1873,9 +2538,6 @@ $reqRI
 # 확정 지문 (표지 반영본)
 $marked
 
-# 지문 설계 메타데이터
-$meta
-
 # 블라인드 풀이 결과 (출제자 해설을 보지 않은 별도 풀이자)
 $solve
 
@@ -1891,16 +2553,22 @@ $itemRule
 # 참고 샘플 문항 (사용자가 샘플과 함께 준 평가원 문항 — 출제 방식·발문·선지 구성·난도의 기준)
 $(Or-None $sampleItems '(없음 — 평가원 기출의 일반 출제 방식을 기준으로 한다)')
 
-$ueR# 검토 대상 Item Writer 출력 (v$iround)
-$itemOut
+$ueR# 검토 대상 문항 (v$iround — 이 세트만 검토한다. 출제자의 해설은 주지 않으니 선지마다 지문에서 근거를 직접 찾는다)
+$(Select-Parts $itemOut @('1', '2'))
 
-# 직전 검토 의견
-$(Or-None $ireview '(없음 — 첫 검토)')
+# 출제자의 정답
+$(Or-None (Get-Answers $itemOut) '(읽지 못함 — 위 총괄표를 볼 것)')
+
+# 출제자의 소명
+$(Get-Rebuttal $itemOut '4')
+
+# 직전 지적 목록 (풀렸는지 확인하고, 시켜서 고친 곳을 되돌리라고 하지 않는다)
+$(Get-PrevNotes $ireview '4')$(Format-Memory '문항v{0}-검토.md' $iround 'I' '문항v{0}-제작.md' (Get-Section $itemOut '2'))
 "@
       # 문장 검토는 문항 검토와 동시에 돈다 (발문·선지·<보기>만, 승인된 지문은 참고)
       $jx = $null
-      try { $jx = Start-ProofAgent (New-ProofInput "문항 v$iround — 발문·선지·<보기>만 검토한다(지문은 이미 승인됨)" '' (Get-Section $itemOut '2') $marked) } catch { Write-Log "문장 검토를 시작하지 못함: $($_.Exception.Message)" }
-      $r = Invoke-Agent (Get-RolePath '문항검토자.md') $in
+      try { $jx = Start-ProofAgent (New-ProofInput "문항 v$iround — 발문·선지·<보기>만 검토한다(지문은 이미 승인됨)" '' (Get-Section $itemOut '2') $marked $iproof) } catch { Write-Log "문장 검토를 시작하지 못함: $($_.Exception.Message)" }
+      $r = Confirm-Review (Invoke-Agent (Get-RolePath '문항검토자.md') $in) '문항' '문항검토자.md' $in (Get-Section $itemOut '2') "문항 v$iround"
       $ireview = $r.Text
       Write-Utf8 (Get-RunPath "문항v$(NN $iround)-검토.md") $ireview
       $verdict = Get-Verdict $ireview
@@ -1932,7 +2600,7 @@ $(Or-None $ireview '(없음 — 첫 검토)')
   }
 
   # ════════ 4단계: 최종 검토 ════════
-  #   구조·지문·문항 기준을 최종 세트에 다시 적용하고 오타·비문 등 형식까지 본다. 형식 교정본(### 6.)은 최종본에 바로 반영.
+  #   구조·지문·문항 기준을 최종 세트에 다시 적용하고 오타·비문 등 형식까지 본다. 형식 교정 목록(### 5.)은 스크립트가 최종본에 바로 반영.
   if ($finalStale -and -not $halt) {
     if (Test-Stop) { Stop-Run '사용자가 정지함' "정지 요청으로 멈춤. (최종 검토는 '이어서 하기'로 진행)"; $halt = $true }
   }
@@ -1944,11 +2612,10 @@ $(Or-None $ireview '(없음 — 첫 검토)')
     $fp = Get-ViewParts $finalText
     $lastIt = Get-ChildItem -LiteralPath $RunDir -Filter '문항v*-제작.md' | Sort-Object Name | Select-Object -Last 1
     $itemFull = if ($lastIt) { Read-Utf8 $lastIt.FullName } else { '' }
-    $metaF = Get-Section (Read-Utf8 $approvedFile) '1'
     $prevFr = Get-ChildItem -LiteralPath $RunDir -Filter '최종검토v*.md' | Sort-Object Name | Select-Object -Last 1
     $guideRef = ''
-    foreach ($g in @(@('구조 검토 기준', '집필자_구조검토.md'), @('지문 검토 기준', '검토자.md'), @('문항 검토 기준', '문항검토자.md'))) {
-      $guideRef += "`n## [$($g[0])] ($($g[1]))`n$(Read-Utf8 (Get-RolePath $g[1]))`n"
+    foreach ($g in @(@('구조 검토 기준', '집필자_구조검토.md', @('3')), @('지문 검토 기준', '검토자.md', @('3', '4')), @('문항 검토 기준', '문항검토자.md', @('3', '4')))) {
+      $guideRef += "`n## [$($g[0])] ($($g[1]))`n$(Select-Guide (Read-Utf8 (Get-RolePath $g[1])) $g[2])`n"
     }
     $in = @"
 # 이번 출력 버전
@@ -1967,17 +2634,14 @@ $(if ($userEdits) { $ueR } else { "# 사용자 직접 수정`n(없음)`n" })
 # 문항 수 (고정)
 $itemRule
 
-# 검토 대상 최종본 (지문과문항 — 이 모양 그대로 ### 6. 교정본을 쓴다)
+# 검토 대상 최종본 (지문과문항 — ### 5. 교정 목록의 원문은 여기서 글자 그대로 옮긴다)
 $finalText
 
-# 지문 설계 메타데이터
-$(Or-None $metaF '(없음)')
-
 # 확정 지문 구조
-$(Or-None $structure '(없음 — 구조 단계가 없던 이전 작업)')
+$(Or-None (Select-Parts $structure @('1', '3')) '(없음 — 구조 단계가 없던 이전 작업)')
 
 # 샘플 구조 분석
-$(Or-None $analysisText '(없음)')
+$(Or-None (Select-Parts $analysisText @('2', '4')) '(없음)')
 
 # 참고 평가원 지문(샘플)
 $sample
@@ -1992,11 +2656,11 @@ $(Get-ParaProfile $fp.passage)
 # 참고 샘플 문항
 $(Or-None $sampleItems '(없음)')
 
-# 마지막 문항 제작자 출력 (정답·해설 근거 확인용)
-$(Or-None $itemFull '(없음)')
+# 마지막 문항 제작자의 선지 근거·해설 (정답 근거 확인용)
+$(Or-None (Select-Parts $itemFull @('3')) '(없음)')
 
 # 직전 최종 검토
-$(if ($prevFr) { Read-Utf8 $prevFr.FullName } else { '(없음 — 첫 최종 검토)' })
+$(if ($prevFr) { Select-Parts (Read-Utf8 $prevFr.FullName) @('1', '7') } else { '(없음 — 첫 최종 검토)' })$(Format-Memory '최종검토v{0}.md' $fround '' '' '')
 
 # 참고: 각 단계 검토 지침 (최종본에 총체적으로 다시 적용할 기준)
 $guideRef
@@ -2008,9 +2672,14 @@ $guideRef
     $fixN = ([regex]::Matches((Get-Section $frText '5'), '(?m)^\s*\d+\.')).Count
     $iss = Get-FinalIssues $frText $fv
     $issueN = $iss.Must.Count; $refN = $iss.Ref.Count
-    # 교정본 반영: 지문·문항이 있고, 문항 수·정답이 그대로일 때만
+    # 교정 반영: ### 5. 목록을 최종본에 고쳐 넣는다. 전체 교정본(### 6.에 [지문]·[문항])을 써 냈으면 전처럼 그것을 쓴다. 문항 수·정답이 그대로일 때만
     $cor = Get-ViewParts (Get-Section $frText '6')
-    $applied = '교정본 없음'
+    $applied = '교정할 형식 오류 없음'; $fx = $null
+    if (-not ($cor.passage -and $cor.items) -and $fixN) {
+      $fx = Update-FormFixes $fp (Get-Section $frText '5')
+      $cor = @{ passage = $fx.passage; items = $fx.items; answers = $fp.answers }
+      if (-not $fx.Done) { $applied = '교정 목록을 반영하지 못함' }
+    }
     if ($cor.passage -and $cor.items) {
       if ((Get-ItemTotal $cor.items) -ne (Get-ItemTotal $fp.items)) { $applied = "교정본 반영 안 함 — 문항 수가 달라짐($(Get-ItemTotal $fp.items)→$(Get-ItemTotal $cor.items))" }
       elseif ($cor.answers -and $fp.answers -and (($cor.answers -replace '\s', '') -ne ($fp.answers -replace '\s', ''))) { $applied = "교정본 반영 안 함 — 정답이 달라짐($($fp.answers) → $($cor.answers))" }
@@ -2020,8 +2689,12 @@ $guideRef
         $ans = if ($fp.answers) { $fp.answers } else { $cor.answers }
         $finalText = Write-View $head $cor.passage $cor.items $ans
         Write-Utf8 $finalFile $finalText
-        $applied = '형식 교정본을 최종본에 반영함'
+        $applied = $(if ($fx) { "형식 교정 $($fx.Done)건을 최종본에 반영함" } else { '형식 교정본을 최종본에 반영함' })
       }
+    }
+    if ($fx -and $fx.Fail.Count) {
+      $applied += " · $($fx.Fail.Count)건은 자리를 정하지 못해 그대로 둠(최종 검토 끝에 적음 — 직접 확인)"
+      Write-Utf8 (Get-RunPath "최종검토v$(NN $fround).md") ($frText.TrimEnd() + "`n`n### 9. 최종본에 반영하지 못한 교정 (스크립트 — 직접 확인할 것)`n- " + ($fx.Fail -join "`n- ") + "`n")
     }
     Write-Utf8 $frBaseFile (Get-TextHash (Read-Utf8 $finalFile))
     Write-Log "최종 검토 v$fround 완료 ($($r.Sec)초) — 판정 $fv, 형식 교정 ${fixN}건, 결격 ${issueN}건 · 참고 ${refN}건 · $applied"
@@ -2061,7 +2734,7 @@ $guideRef
     $lastIt = Get-ChildItem -LiteralPath $RunDir -Filter '문항v*-제작.md' | Sort-Object Name | Select-Object -Last 1
     $itemRef = if ($lastIt) { Get-Section (Read-Utf8 $lastIt.FullName) '3' } else { '' }
     $lastFr = Get-ChildItem -LiteralPath $RunDir -Filter '최종검토v*.md' | Sort-Object Name | Select-Object -Last 1
-    $frRef = if ($lastFr) { Read-Utf8 $lastFr.FullName } else { '' }
+    $frRef = if ($lastFr) { Remove-Memory (Read-Utf8 $lastFr.FullName) } else { '' }
     $writerGuide = Read-Utf8 (Get-RolePath '해설작성자.md')
 
     $hround = 1; $hdraft = ''; $hreview = ''; $needHR = $false; $baseApproved = ''
@@ -2120,7 +2793,7 @@ $(Or-None $baseApproved '(없음)')
 $(if ($baseApproved) { '(위의 승인된 해설을 볼 것)' } else { Or-None $hdraft '(없음 — v1 첫 해설을 쓴다)' })
 
 # 해설 검토 의견
-$(Or-None $hreview '(없음)')
+$(Or-None (Remove-Memory $hreview) '(없음)')
 "@
         $r = Invoke-Agent (Get-RolePath '해설작성자.md') $in
         $hdraft = $r.Text; $baseApproved = ''
@@ -2154,14 +2827,17 @@ $finalText
 # 스크립트 형식 점검 (해설 원고)
 $($chk.Detail)
 
-# 검토 대상 해설 작성 출력 (v$hround)
-$hdraft
+# 검토 대상 해설 원고 (v$hround — 이 원고만 검토한다)
+$(Select-Parts $hdraft @('2'))
 
-# 직전 해설 검토 의견
-$(Or-None $hreview '(없음 — 첫 검토)')
+# 해설 작성자의 반론
+$(Get-Rebuttal $hdraft '1')
 
-# 참고: 해설 작성자 지침 (문체 기준은 2절)
-$writerGuide
+# 직전 지적 목록 (풀렸는지 확인하고, 시켜서 고친 곳을 되돌리라고 하지 않는다)
+$(Get-PrevNotes $hreview '2')$(Format-Memory '해설v{0}-검토.md' $hround '' '' '')
+
+# 참고: 해설 작성자 지침 2절 (문체 기준 견본)
+$(Select-Guide $writerGuide @('2'))
 "@
       $r = Invoke-Agent (Get-RolePath '해설검토자.md') $in
       $hreview = $r.Text
